@@ -55,4 +55,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "build-$GITHUB_RUN_NUMBER" my-browser.apk --latest --target "$(git rev-parse HEAD)" \
-            --title "Build $GITHUB_RUN_NUMBER" --notes "Ad and tracker blocking."
+            --title "Build $GITHUB_RUN_NUMBER" --notes "Ad, tracker and pop-up blocking; YouTube helper; mini player; background play; reader mode; translate; dark pages; private tabs; history; find in page; downloads; fingerprint lock; wipe on close."
