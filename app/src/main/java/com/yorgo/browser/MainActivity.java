@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     private Tab current;
     private Blocker blocker;
     private Privacy privacy;
+    private Reading reading;
     private TextView blockedLabel;
     private final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
     private volatile java.util.Set<String> unblockedSites = new java.util.HashSet<>();
@@ -107,6 +108,7 @@ public class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(false);
         blocker = new Blocker(this);
         blocker.start();
+        reading = new Reading(this);
         unblockedSites = new java.util.HashSet<>(getPreferences(MODE_PRIVATE)
                 .getStringSet("off", new java.util.HashSet<>()));
         String savedEngine = getPreferences(MODE_PRIVATE).getString("engine", null);
@@ -170,6 +172,7 @@ public class MainActivity extends Activity {
     private void closeTab(Tab tab) {
         tabs.remove(tab);
         pages.removeView(tab.web);
+        Reading.forgetPrivate(tab.web);
         tab.web.destroy();
         if (tabs.isEmpty()) newTab();
         else { if (current == tab) current = tabs.get(tabs.size() - 1); show(); }
@@ -201,6 +204,33 @@ public class MainActivity extends Activity {
         forward.setAlpha(canForward ? 1f : 0.45f);
     }
 
+    // ---------- reading features ----------
+
+    private void newPrivateTab() {
+        int before = tabs.size();
+        newTab();
+        if (tabs.size() == before) return; // tab limit reached
+        Reading.markPrivate(current.web);
+        toast("Private tab: history isn't saved. Cookies are shared with other tabs");
+    }
+
+    private void readerMode() {
+        if (current.home) { toast("Open an article first"); return; }
+        reading.toggleReader(current.web);
+    }
+
+    private void translatePage() {
+        String url = current.home ? null : Reading.translateUrl(current.web.getUrl());
+        if (url == null) { toast("Open a site first"); return; }
+        open(url);
+    }
+
+    private void toggleDarkPages() {
+        reading.toggleDark();
+        for (Tab t : tabs) reading.applyDark(t.web);
+        if (!current.home) current.web.reload();
+    }
+
     private void showTabs() {
         fillTabsSheet();
         openSheet();
@@ -211,9 +241,12 @@ public class MainActivity extends Activity {
         for (Tab t : tabs) {
             String title = t.home ? "Home" : t.web.getTitle();
             if (TextUtils.isEmpty(title)) title = t.host != null ? t.host : "Loading";
+            if (Reading.isPrivate(t.web)) title = "Private \u00B7 " + title;
             sheet.addView(tabRow(t, title), new LinearLayout.LayoutParams(-1, dp(56)));
         }
         sheet.addView(sheetRow(R.drawable.ic_plus, "New tab", MINT, this::newTab),
+                new LinearLayout.LayoutParams(-1, dp(56)));
+        sheet.addView(sheetRow(R.drawable.ic_private, "New private tab", TEXT, this::newPrivateTab),
                 new LinearLayout.LayoutParams(-1, dp(56)));
     }
 
@@ -258,6 +291,12 @@ public class MainActivity extends Activity {
         sheet.addView(sheetRow(R.drawable.ic_shield, allowed ? "Block ads on this site" : "Allow ads on this site",
                 TEXT, () -> toggleBlocking(host)), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_pip, "Mini player", TEXT, this::miniPlayer),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_reader, "Reader mode", TEXT, this::readerMode),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_translate, "Translate page", TEXT, this::translatePage),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_moon, reading.darkLabel(), TEXT, this::toggleDarkPages),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_plus, "Add this site to home", TEXT, this::addCurrentSite),
                 new LinearLayout.LayoutParams(-1, h));
@@ -515,6 +554,7 @@ public class MainActivity extends Activity {
         s.setDisplayZoomControls(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         addYouTubeHelper(web);
+        reading.applyDark(web);
 
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
