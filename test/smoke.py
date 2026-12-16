@@ -71,7 +71,7 @@ tap("Menu"); shot("03-menu"); tap("Reader mode", 5); shot("04-reader"); check("r
 tap("Home"); tap("YouTube", 25); shot("05-youtube"); check("youtube")
 adb("shell", "input", "tap", "540", "900"); time.sleep(20); shot("06-youtube-video"); check("youtube video")
 tap("Tabs"); shot("07-tabs-sheet"); tap("New tab"); check("new tab")
-typeurl("speedtest.net", 25); shot("08-ad-heavy-site"); check("ad-heavy site")
+typeurl("www.bbc.com/news", 25); shot("08-ad-heavy-site"); check("ad-heavy site")
 tap("Menu"); tap("Add this site to home"); check("add site")
 tap("Menu"); tap("More tools"); shot("09-more-tools"); tap("History"); shot("10-history"); check("history")
 adb("shell", "input", "keyevent", "4"); time.sleep(2)
