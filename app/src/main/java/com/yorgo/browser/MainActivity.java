@@ -769,7 +769,7 @@ public class MainActivity extends Activity {
         tab.web.evaluateJavascript(blocker.hideScript(host), null);
         if (host.equals("youtube.com") || host.endsWith(".youtube.com")) {
             tab.web.evaluateJavascript(youtubeScript(), null);
-            tab.web.evaluateJavascript(Blocker.YOUTUBE_SCRIPT, null);
+            // comparison build: no skipper
         }
     }
 
