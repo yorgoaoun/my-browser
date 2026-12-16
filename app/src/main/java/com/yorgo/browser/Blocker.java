@@ -27,6 +27,7 @@ final class Blocker {
             {"easyprivacy.txt", "https://easylist.to/easylist/easyprivacy.txt"},
             {"cookies.txt", "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"}};
     private static final long DAY = 24L * 60 * 60 * 1000;
+    private static final long MAX_LIST_BYTES = 20L * 1024 * 1024;
 
     private static final class Rules {
         final HashSet<String> hosts = new HashSet<>(), thirdPartyHosts = new HashSet<>(), allowed = new HashSet<>();
@@ -70,10 +71,16 @@ final class Blocker {
             HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(false); // only the exact https address above is trusted
             if (c.getResponseCode() != 200) return false;
+            long total = 0;
             try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
                 byte[] buffer = new byte[16384];
-                for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+                for (int n; (n = in.read(buffer)) > 0; ) {
+                    total += n;
+                    if (total > MAX_LIST_BYTES) { out.close(); part.delete(); return false; } // not a real list
+                    out.write(buffer, 0, n);
+                }
             }
             // A tiny file is an error page, not a filter list.
             return part.length() > 10000 && part.renameTo(saved);
@@ -87,7 +94,9 @@ final class Blocker {
         int hide = line.indexOf("##");
         if (hide >= 0) {
             String selector = line.substring(hide + 2);
-            if (selector.startsWith("+js") || selector.startsWith("^") || selector.contains("{")) return;
+            if (selector.isEmpty() || selector.startsWith("+js") || selector.startsWith("^")
+                    || selector.contains("{") || selector.contains("}") || selector.contains("@")
+                    || selector.contains(";") || selector.contains("\\") || selector.toLowerCase().contains("url(")) return;
             if (hide == 0) r.hideEverywhere.append(selector).append("{display:none!important}\n");
             else for (String domain : line.substring(0, hide).split(","))
                 if (!domain.startsWith("~")) r.hideOn.computeIfAbsent(domain, k -> new ArrayList<>()).add(selector);
