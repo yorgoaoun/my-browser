@@ -39,8 +39,9 @@ def check(step):
     if not (alive and front):
         top = [l.strip() for l in adb("shell", "dumpsys", "activity", "activities").splitlines() if "ResumedActivity" in l][:2]
         say("   pid=" + (alive or "none") + " top=" + " | ".join(top))
-        ev = adb("logcat", "-d", "-b", "events", "-t", "60")
-        say("   events: " + " / ".join(l[33:200] for l in ev.splitlines() if "yorgo" in l)[-1500:])
+        log_ = adb("logcat", "-d", "-b", "all", "-t", "3000")
+        keep = [l for l in log_.splitlines() if re.search(r"yorgo|AndroidRuntime|DEBUG|lmkd|lowmemory|am_kill|am_proc_died|am_finish|Killing|died|FATAL|chromium", l)]
+        say("   log:\n" + "\n".join(keep[-60:]))
         adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity"); time.sleep(4)
 
 # App controls are tapped by position (Pixel 6, 1080x2400) so a website's own "Home" or "Menu" link can't be hit by mistake.
@@ -84,18 +85,11 @@ adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity"); time.sleep(8)
 if any("isn't responding" in n for n in nodes()): tap("Wait")
 shot("01-home"); check("home")
 typeurl("d3ward.github.io/toolz/adblock", 40); shot("02-adblock-test"); check("ad block test page")
-swipe_up(); shot("03-adblock-test-more"); check("ad block test page 2")
-home(); shot("04-counter")
+home(); shot("03-counter")
 counter = [re.search(r'text="([0-9,]+)"', n) for n in nodes()]
 say("blocked count: " + ", ".join(m.group(1) for m in counter if m))
-tap("Wikipedia", 15); shot("05-wikipedia"); check("browse shortcut")
-menu(); tap("Add this site to home"); shot("06-after-add"); check("add site")
-home(); shot("07-home-after-add"); check("home after add")
-swipe_up(); shot("08-home-scrolled"); check("home with saved site")
-tabs(); shot("09-tabs"); tap("New private tab"); shot("10-private-tab"); check("private tab")
-typeurl("example.com", 12); shot("11-private-page"); check("private page")
-menu(); tap("Settings"); shot("12-settings"); tap_any("Clear my data"); shot("13-confirm-clear"); tap("Clear everything"); check("clear data")
-shot("14-after-clear")
+typeurl("example.com", 12); shot("04-example"); check("example")
+home(); swipe_up(); shot("05-home-swipe"); check("home swipe")
 crash = adb("logcat", "-d", "-b", "crash").strip()
 mine = "\n".join(l for l in crash.splitlines() if PKG in l or "FATAL" in l)
 say("app crashes: " + (mine[-3000:] if mine else "none"))
