@@ -4,8 +4,14 @@ os.makedirs("shots", exist_ok=True)
 log = open("shots/results.txt", "w")
 
 def adb(*a, out=False):
-    r = subprocess.run(["adb", *a], capture_output=True)
-    return r.stdout if out else r.stdout.decode(errors="replace")
+    # Never let one stuck command (e.g. a UI dump while a video plays) hang the whole test.
+    try:
+        r = subprocess.run(["adb", *a], capture_output=True, timeout=45)
+        data = r.stdout
+    except subprocess.TimeoutExpired:
+        print("TIMEOUT: adb " + " ".join(a), flush=True)
+        data = b""
+    return data if out else data.decode(errors="replace")
 
 def say(msg):
     print(msg, flush=True); log.write(msg + "\n"); log.flush()
@@ -14,7 +20,8 @@ def shot(name):
     open(f"shots/{name}.png", "wb").write(adb("exec-out", "screencap", "-p", out=True))
 
 def nodes():
-    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+    adb("shell", "rm", "-f", "/sdcard/ui.xml")
+    adb("shell", "timeout", "30", "uiautomator", "dump", "/sdcard/ui.xml")
     return re.findall(r"<node [^>]*>", adb("shell", "cat", "/sdcard/ui.xml"))
 
 def tap(value, wait=3):
