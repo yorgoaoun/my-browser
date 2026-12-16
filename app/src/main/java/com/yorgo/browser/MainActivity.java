@@ -98,6 +98,7 @@ public class MainActivity extends Activity {
     private FrameLayout sheetLayer;
     private View scrim;
     private LinearLayout sheet;
+    private android.widget.ScrollView sheetScroll;
     private boolean sheetOpen;
     private int bottomInset;
 
@@ -193,9 +194,11 @@ public class MainActivity extends Activity {
     }
 
     private void updateButtons() {
-        back.setAlpha(current.home ? 0.35f : 1f);
+        back.setEnabled(!current.home);
+        back.setAlpha(current.home ? 0.45f : 1f);
         boolean canForward = current.home ? current.web.getUrl() != null : current.web.canGoForward();
-        forward.setAlpha(canForward ? 1f : 0.35f);
+        forward.setEnabled(canForward);
+        forward.setAlpha(canForward ? 1f : 0.45f);
     }
 
     private void showTabs() {
@@ -268,8 +271,17 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_trash, privacy.wipeLabel(), TEXT, privacy::toggleWipe),
                 new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_trash, "Clear my data", DANGER, this::clearData),
+        sheet.addView(sheetRow(R.drawable.ic_trash, "Clear my data", DANGER, () -> sheet.post(this::confirmClear)),
                 new LinearLayout.LayoutParams(-1, h));
+        openSheet();
+    }
+
+    private void confirmClear() {
+        startSheet("Clear cookies, site data and all tabs?");
+        sheet.addView(sheetRow(R.drawable.ic_trash, "Clear everything", DANGER, this::clearData),
+                new LinearLayout.LayoutParams(-1, dp(56)));
+        sheet.addView(sheetRow(R.drawable.ic_close, "Cancel", TEXT, () -> { }),
+                new LinearLayout.LayoutParams(-1, dp(56)));
         openSheet();
     }
 
@@ -359,7 +371,7 @@ public class MainActivity extends Activity {
     }
 
     private static final String FOCUS_VIDEO = "(function(){var v=document.querySelector('video');if(!v)return;"
-            + "v.scrollIntoView({block:'center'});if(v.paused)v.play().catch(function(){});})()";
+            + "v.scrollIntoView({block:'center'});if(v.requestFullscreen)v.requestFullscreen().catch(function(){});})()";
 
     private void enterPip() {
         try {
@@ -406,6 +418,7 @@ public class MainActivity extends Activity {
     @Override protected void onStop() {
         super.onStop();
         privacy.onStop();
+        if (!isInPip() && fullscreen != null) exitFullscreen();
         if (current != null && !isInPip()) current.web.onPause();
     }
 
@@ -417,6 +430,12 @@ public class MainActivity extends Activity {
 
     private void download(String url, String agent, String disposition, String mime) {
         if (url == null || !url.startsWith("https://")) { toast("Only secure downloads are allowed"); return; }
+        if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
+            toast("Allow storage, then tap the download again");
+            return;
+        }
         String name = android.webkit.URLUtil.guessFileName(url, disposition, mime);
         try {
             android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url));
@@ -495,13 +514,14 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        addYouTubeHelper(web);
 
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String scheme = request.getUrl().getScheme();
                 if ("https".equals(scheme)) {
                     String url = request.getUrl().toString(), clean = Blocker.clean(url);
-                    if (!request.isForMainFrame() || clean.equals(url) || !"GET".equals(request.getMethod())) return false;
+                    if (!request.isForMainFrame() || request.isRedirect() || clean.equals(url) || !"GET".equals(request.getMethod())) return false;
                     view.loadUrl(clean);
                     return true;
                 }
@@ -531,8 +551,10 @@ public class MainActivity extends Activity {
             // A crashed page must not take the whole app down: close just that tab.
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 if (fullscreen != null && tab == current) exitFullscreen();
-                if (tabs.contains(tab) && tab.web == view) closeTab(tab);
-                toast("A page stopped working and was closed");
+                if (tabs.contains(tab) && tab.web == view) {
+                    closeTab(tab);
+                    toast("A page stopped working and was closed");
+                }
                 return true;
             }
         });
@@ -562,12 +584,41 @@ public class MainActivity extends Activity {
         return web;
     }
 
+    private String youtubeScript;
+
+    private String youtubeScript() {
+        if (youtubeScript != null) return youtubeScript;
+        try (java.io.InputStream in = getResources().openRawResource(R.raw.youtube)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            youtubeScript = out.toString("UTF-8");
+        } catch (java.io.IOException e) {
+            youtubeScript = Blocker.YOUTUBE_SCRIPT;
+        }
+        return youtubeScript;
+    }
+
+    /** Where the phone's web engine allows it, the YouTube helper runs before YouTube's own scripts. */
+    private void addYouTubeHelper(WebView web) {
+        try {
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                java.util.Set<String> where = new java.util.HashSet<>();
+                where.add("https://youtube.com");
+                where.add("https://*.youtube.com");
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, youtubeScript(), where);
+            }
+        } catch (RuntimeException ignored) { }
+    }
+
     private void hideAds(Tab tab) {
         String host = tab.host;
         if (host == null || unblockedSites.contains(host)) return;
         tab.web.evaluateJavascript(blocker.hideScript(host), null);
-        if (host.equals("youtube.com") || host.endsWith(".youtube.com"))
+        if (host.equals("youtube.com") || host.endsWith(".youtube.com")) {
+            tab.web.evaluateJavascript(youtubeScript(), null);
             tab.web.evaluateJavascript(Blocker.YOUTUBE_SCRIPT, null);
+        }
     }
 
     // ---------- full-screen video ----------
@@ -686,15 +737,15 @@ public class MainActivity extends Activity {
         caption.setPadding(0, dp(4), 0, 0);
         home.addView(caption);
 
-        home.addView(sectionTitle("Watch"), sectionParams(44));
+        home.addView(sectionTitle("Watch"), sectionParams(40));
         home.addView(shortcutRow(WATCH, false));
-        home.addView(sectionTitle("Browse"), sectionParams(28));
+        home.addView(sectionTitle("Browse"), sectionParams(32));
         home.addView(shortcutRow(BROWSE, false));
         savedTitle = sectionTitle("Your sites");
-        home.addView(savedTitle, sectionParams(28));
+        home.addView(savedTitle, sectionParams(32));
         savedRow = column();
         home.addView(savedRow);
-        TextView hint = label("Add any site from the menu. Hold a shortcut to remove it.", 13, MUTED);
+        TextView hint = label("Hold one of your sites to remove it.", 13, MUTED);
         hint.setPadding(0, dp(28), 0, dp(32));
         home.addView(hint);
 
@@ -735,7 +786,7 @@ public class MainActivity extends Activity {
             String[] site = sites[i];
             LinearLayout cell = column();
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            TextView tile = label(site[0], 22, MINT);
+            TextView tile = label(site[0], 22, site[2].isEmpty() ? MINT : TEXT);
             tile.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             tile.setGravity(Gravity.CENTER);
             tile.setBackground(round(CARD, 18));
@@ -748,9 +799,10 @@ public class MainActivity extends Activity {
             name.setPadding(dp(2), dp(8), dp(2), 0);
             cell.addView(name, new LinearLayout.LayoutParams(-1, -2));
             cell.setContentDescription(site[1]);
-            cell.setOnClickListener(v -> open(site[2]));
-            if (removable) cell.setOnLongClickListener(v -> { removeSite(site[2]); return true; });
-            pressable(cell, 0.94f);
+            if (site[2].isEmpty()) cell.setOnClickListener(v -> onAddTile());
+            else cell.setOnClickListener(v -> open(site[2]));
+            if (removable && !site[2].isEmpty()) cell.setOnLongClickListener(v -> { removeSite(site[2]); return true; });
+            pressable(cell, 0.96f);
             row.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
         }
         // Keep tiles the same width when the last row isn't full.
@@ -759,14 +811,19 @@ public class MainActivity extends Activity {
         return rows;
     }
 
+    private void onAddTile() {
+        toast("Open a site, then choose \"Add this site to home\" in the menu");
+        address.requestFocus();
+        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(address, 0);
+    }
+
     private void refreshSaved() {
         if (savedRow == null) return;
         ArrayList<String[]> saved = savedSites();
         savedRow.removeAllViews();
-        savedTitle.setVisibility(saved.isEmpty() ? View.GONE : View.VISIBLE);
-        if (saved.isEmpty()) return;
-        String[][] tiles = new String[saved.size()][];
-        for (int i = 0; i < tiles.length; i++) {
+        String[][] tiles = new String[saved.size() + 1][];
+        tiles[saved.size()] = new String[]{"+", "Add", ""};
+        for (int i = 0; i < saved.size(); i++) {
             String n = saved.get(i)[0];
             String letter = n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase();
             tiles[i] = new String[]{letter, n, saved.get(i)[1]};
@@ -809,7 +866,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout.LayoutParams pillParams() {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(52));
-        p.setMargins(dp(14), dp(8), dp(14), 0);
+        p.setMargins(dp(16), dp(8), dp(16), 0);
         return p;
     }
 
@@ -823,7 +880,7 @@ public class MainActivity extends Activity {
         FrameLayout home = barButton(bar, R.drawable.ic_home, "Home", v -> { current.home = true; show(); });
         homeIcon = (ImageView) home.getChildAt(0);
         FrameLayout tabsCell = barButton(bar, R.drawable.ic_tabs, "Tabs", v -> showTabs());
-        tabCount = label("1", 11, MUTED);
+        tabCount = label("1", 12, TEXT);
         tabCount.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tabCount.setGravity(Gravity.CENTER);
         tabCount.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -839,7 +896,7 @@ public class MainActivity extends Activity {
         cell.addView(icon(drawable, MUTED), new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
         cell.setContentDescription(name);
         cell.setOnClickListener(tap);
-        pressable(cell, 0.86f);
+        pressable(cell, 0.92f);
         bar.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
         return cell;
     }
@@ -860,9 +917,15 @@ public class MainActivity extends Activity {
         bg.setColor(CARD);
         float r = dp(24);
         bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        sheet.setBackground(bg);
         sheet.setClickable(true);
-        sheetLayer.addView(sheet, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        // The sheet scrolls when it holds more rows than fit on the screen.
+        sheetScroll = new android.widget.ScrollView(this);
+        sheetScroll.setBackground(bg);
+        sheetScroll.setClipToOutline(true);
+        sheetScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sheetScroll.setVerticalScrollBarEnabled(false);
+        sheetScroll.addView(sheet, new FrameLayout.LayoutParams(-1, -2));
+        sheetLayer.addView(sheetScroll, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         root.addView(sheetLayer, match());
     }
 
@@ -870,7 +933,7 @@ public class MainActivity extends Activity {
     private void startSheet(String title) {
         sheet.removeAllViews();
         View grabber = new View(this);
-        grabber.setBackground(round(0xFF3A3F47, 3));
+        grabber.setBackground(round(0xFF646A73, 3));
         LinearLayout.LayoutParams g = new LinearLayout.LayoutParams(dp(36), dp(5));
         g.gravity = Gravity.CENTER_HORIZONTAL;
         g.setMargins(0, dp(10), 0, dp(title == null ? 10 : 6));
@@ -897,7 +960,7 @@ public class MainActivity extends Activity {
     private LinearLayout row() {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(24), 0, dp(12), 0);
+        row.setPadding(dp(24), 0, dp(16), 0);
         // Highlight on touch-down, no ripple flash.
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(PRESSED));
@@ -910,21 +973,28 @@ public class MainActivity extends Activity {
         if (sheetOpen) return;
         sheetOpen = true;
         hideKeyboard();
-        sheet.animate().cancel();
+        sheetScroll.animate().cancel();
         scrim.animate().cancel();
         sheetLayer.setVisibility(View.VISIBLE);
+        sheetScroll.scrollTo(0, 0);
+        // Never taller than 85% of the screen; the rest scrolls.
+        sheet.measure(View.MeasureSpec.makeMeasureSpec(root.getWidth(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int cap = Math.round(root.getHeight() * 0.85f);
+        sheetScroll.getLayoutParams().height = sheet.getMeasuredHeight() > cap ? cap : ViewGroup.LayoutParams.WRAP_CONTENT;
+        sheetScroll.requestLayout();
         if (reducedMotion()) {
-            sheet.setTranslationY(0);
+            sheetScroll.setTranslationY(0);
             scrim.setAlpha(1f);
             return;
         }
         // Start off screen so the first frame never shows the sheet in place.
-        sheet.setTranslationY(root.getHeight());
+        sheetScroll.setTranslationY(root.getHeight());
         scrim.setAlpha(0f);
-        sheet.post(() -> {
+        sheetScroll.post(() -> {
             if (!sheetOpen) return;
-            sheet.setTranslationY(sheet.getHeight());
-            sheet.animate().translationY(0).setDuration(280)
+            sheetScroll.setTranslationY(sheetScroll.getHeight());
+            sheetScroll.animate().translationY(0).setDuration(280)
                     .setInterpolator(new DecelerateInterpolator(2f)).start();
             scrim.animate().alpha(1f).setDuration(220).start();
         });
@@ -935,7 +1005,7 @@ public class MainActivity extends Activity {
         if (!sheetOpen) return;
         sheetOpen = false;
         if (reducedMotion()) { hideSheetNow(); return; }
-        sheet.animate().translationY(sheet.getHeight()).setDuration(200)
+        sheetScroll.animate().translationY(sheetScroll.getHeight()).setDuration(200)
                 .setInterpolator(new AccelerateInterpolator(1.5f))
                 .withEndAction(() -> { if (!sheetOpen) sheetLayer.setVisibility(View.GONE); }).start();
         scrim.animate().alpha(0f).setDuration(200).start();
@@ -943,7 +1013,7 @@ public class MainActivity extends Activity {
 
     private void hideSheetNow() {
         sheetOpen = false;
-        sheet.animate().cancel();
+        sheetScroll.animate().cancel();
         scrim.animate().cancel();
         sheetLayer.setVisibility(View.GONE);
     }
