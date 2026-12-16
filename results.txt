@@ -1,0 +1,27 @@
+Performing Streamed Install
+Success
+home: running
+browse shortcut: running
+reader mode: running
+youtube video: running
+youtube playing: running
+new tab: running
+news site: running
+add site: running
+history: running
+engine: running
+search: NOT RUNNING
+home with saved site: NOT RUNNING
+video page: NOT RUNNING
+NOT FOUND: Settings
+NOT FOUND: Playback speed...
+NOT FOUND: 1.5x
+speed: NOT RUNNING
+NOT FOUND: Mini player
+pip window: check screenshot
+blocked count: 
+NOT FOUND: Settings
+NOT FOUND: Clear my data
+NOT FOUND: Clear everything
+clear data: NOT RUNNING
+app crashes: none
