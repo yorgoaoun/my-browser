@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private Blocker blocker;
     private Privacy privacy;
     private Reading reading;
+    private Tools tools; // history, find in page, share, desktop site, text size
     private TextView blockedLabel;
     private final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
     private volatile java.util.Set<String> unblockedSites = new java.util.HashSet<>();
@@ -130,6 +131,10 @@ public class MainActivity extends Activity {
         progress.setVisibility(View.INVISIBLE);
         ui.addView(progress, new LinearLayout.LayoutParams(-1, dp(2)));
 
+        tools = new Tools(this);
+        LinearLayout.LayoutParams findParams = new LinearLayout.LayoutParams(-1, dp(52));
+        findParams.setMargins(dp(16), dp(8), dp(16), 0);
+        ui.addView(tools.findBar(), findParams);
         pillView = buildSearchPill();
         ui.addView(pillView, pillParams());
         barView = buildBar();
@@ -179,6 +184,7 @@ public class MainActivity extends Activity {
     }
 
     private void show() {
+        if (tools != null && tools.findOpen()) tools.closeFind();
         hideKeyboard();
         for (Tab t : tabs) {
             boolean visible = t == current && !t.home;
@@ -288,6 +294,8 @@ public class MainActivity extends Activity {
         int h = dp(56);
         sheet.addView(sheetRow(R.drawable.ic_reload, "Reload", TEXT,
                 () -> { if (!current.home) current.web.reload(); }), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_tools, "More tools", TEXT, () -> sheet.post(this::showTools)),
+                new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_shield, allowed ? "Block ads on this site" : "Allow ads on this site",
                 TEXT, () -> toggleBlocking(host)), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_pip, "Mini player", TEXT, this::miniPlayer),
@@ -313,6 +321,81 @@ public class MainActivity extends Activity {
         sheet.addView(sheetRow(R.drawable.ic_trash, "Clear my data", DANGER, () -> sheet.post(this::confirmClear)),
                 new LinearLayout.LayoutParams(-1, h));
         openSheet();
+    }
+
+    // ---------- more tools (history, find, share, copy, desktop site, text size) ----------
+
+    private void showTools() {
+        boolean page = !current.home && current.web.getUrl() != null;
+        startSheet("More tools");
+        int h = dp(56);
+        sheet.addView(sheetRow(R.drawable.ic_history, "History", TEXT, () -> sheet.post(this::showHistory)),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_find, "Find in page", TEXT, () -> {
+            if (page) tools.openFind(current.web); else toast("Open a site first");
+        }), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_share, "Share page", TEXT, () -> {
+            if (page) tools.share(current.web.getUrl(), current.web.getTitle()); else toast("Open a site first");
+        }), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_copy, "Copy link", TEXT, () -> {
+            if (page) tools.copy(current.web.getUrl()); else toast("Open a site first");
+        }), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_desktop, "Desktop site: " + (tools.isDesktop(current.web) ? "On" : "Off"),
+                TEXT, () -> tools.toggleDesktop(current.web)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_text, "Text size: " + tools.textZoom() + "%", TEXT,
+                () -> sheet.post(this::showTextSizes)), new LinearLayout.LayoutParams(-1, h));
+        openSheet();
+    }
+
+    private void showTextSizes() {
+        startSheet("Text size");
+        int now = tools.textZoom();
+        for (int size : Tools.TEXT_SIZES) {
+            boolean chosen = size == now;
+            sheet.addView(sheetRow(R.drawable.ic_text, size + "%" + (chosen ? "  \u2713" : ""), chosen ? MINT : TEXT,
+                    () -> tools.setTextZoom(size, allWebViews())), new LinearLayout.LayoutParams(-1, dp(56)));
+        }
+        openSheet();
+    }
+
+    private void showHistory() {
+        startSheet("History");
+        java.util.List<String[]> items = tools.history();
+        if (items.isEmpty()) {
+            TextView none = label("Pages you visit show up here.", 15, MUTED);
+            none.setPadding(dp(24), dp(8), dp(24), dp(16));
+            sheet.addView(none);
+            openSheet();
+            return;
+        }
+        sheet.addView(sheetRow(R.drawable.ic_trash, "Clear history", DANGER, () -> {
+            tools.clearHistory();
+            toast("History cleared");
+        }), new LinearLayout.LayoutParams(-1, dp(56)));
+        // The sheet scrolls; 100 rows keeps it quick to open.
+        for (int i = 0; i < items.size() && i < 100; i++) {
+            String[] item = items.get(i);
+            sheet.addView(historyRow(item[0], item[1]), new LinearLayout.LayoutParams(-1, dp(64)));
+        }
+        openSheet();
+    }
+
+    private View historyRow(String title, String url) {
+        LinearLayout row = row();
+        LinearLayout text = column();
+        String host = Uri.parse(url).getHost();
+        TextView name = label(TextUtils.isEmpty(title) ? (host != null ? host : url) : title, 16, TEXT);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        text.addView(name);
+        TextView link = label(url.replaceFirst("^https://(www\\.)?", ""), 13, MUTED);
+        link.setSingleLine(true);
+        link.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        text.addView(link);
+        row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setContentDescription(name.getText() + ", " + url);
+        row.setOnClickListener(v -> { closeSheet(); open(url); });
+        return row;
     }
 
     private void confirmClear() {
@@ -513,6 +596,7 @@ public class MainActivity extends Activity {
         current.web.clearCache(true);
         for (Tab t : new ArrayList<>(tabs)) { pages.removeView(t.web); t.web.destroy(); }
         tabs.clear();
+        tools.clearHistory();
         newTab();
         toast("Data cleared");
     }
@@ -552,6 +636,7 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
+        s.setTextZoom(tools.textZoom());
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         addYouTubeHelper(web);
         reading.applyDark(web);
@@ -584,6 +669,7 @@ public class MainActivity extends Activity {
                 if (tab == current && !tab.home && !address.hasFocus()) address.setText(url);
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                if (!reload) tools.remember(url, view.getTitle());
                 if (tab != current || tab.home) return;
                 if (!address.hasFocus()) address.setText(url);
                 updateButtons();
@@ -616,6 +702,7 @@ public class MainActivity extends Activity {
                 return false;
             }
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+            @Override public void onReceivedTitle(WebView view, String title) { tools.retitle(view.getUrl(), title); }
             @Override public void onShowCustomView(View view, CustomViewCallback done) { enterFullscreen(view, done); }
             @Override public void onHideCustomView() { exitFullscreen(); }
         });
@@ -725,6 +812,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         if (sheetOpen) closeSheet();
+        else if (tools.findOpen()) tools.closeFind();
         else if (fullscreen != null) exitFullscreen();
         else if (!current.home) goBack();
         else if (tabs.size() > 1) closeTab(current);

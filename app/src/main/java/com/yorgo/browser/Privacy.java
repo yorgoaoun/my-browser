@@ -180,6 +180,7 @@ final class Privacy {
         cookies.removeSessionCookies(null);
         cookies.flush();
         WebStorage.getInstance().deleteAllData();
+        Tools.clearHistory(context);
         WebViewDatabase db = WebViewDatabase.getInstance(context);
         db.clearFormData();
         db.clearHttpAuthUsernamePassword();
