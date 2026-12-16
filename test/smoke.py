@@ -84,7 +84,7 @@ adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
 adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity"); time.sleep(8)
 if any("isn't responding" in n for n in nodes()): tap("Wait")
 shot("01-home"); check("home")
-typeurl("d3ward.github.io/toolz/adblock", 40); shot("02-adblock-test"); check("ad block test page")
+typeurl("adblock-tester.com", 40); shot("02-adblock-test"); check("ad block test page")
 home(); shot("03-counter")
 counter = [re.search(r'text="([0-9,]+)"', n) for n in nodes()]
 say("blocked count: " + ", ".join(m.group(1) for m in counter if m))
