@@ -38,27 +38,45 @@ def typeurl(text, wait):
 def swipe_up():
     adb("shell", "input", "swipe", "540", "1700", "540", "700", "300"); time.sleep(2)
 
+def tap_any(value, wait=3):
+    """Tap, scrolling the sheet up once if the row is below the fold."""
+    for n in nodes():
+        if f'text="{value}"' in n or f'content-desc="{value}"' in n:
+            return tap(value, wait)
+    adb("shell", "input", "swipe", "540", "2000", "540", "1300", "300"); time.sleep(1)
+    return tap(value, wait)
+
+def tap_prefix(prefix, wait=3):
+    for n in nodes():
+        m = re.search(r'text="([^"]*)"', n)
+        if m and m.group(1).startswith(prefix):
+            return tap(m.group(1), wait)
+    say(f"NOT FOUND: {prefix}..."); return False
+
 adb("logcat", "-c")
 say(adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk").strip())
+adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
 adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity"); time.sleep(8)
 if any("isn't responding" in n for n in nodes()): tap("Wait")
 shot("01-home"); check("home")
 tap("Wikipedia", 15); shot("02-wikipedia"); check("browse shortcut")
-tap("Home"); tap("YouTube", 25); shot("03-youtube"); check("youtube")
-adb("shell", "input", "tap", "540", "900"); time.sleep(20); shot("03b-youtube-video"); check("youtube video")
-tap("Home"); tap("Dailymotion", 25); shot("04-dailymotion"); check("dailymotion")
-tap("Tabs"); shot("05-tabs-sheet"); tap("New tab"); check("new tab")
-typeurl("speedtest.net", 25); shot("06-ad-heavy-site"); check("ad-heavy site")
-tap("Menu"); shot("07-menu")
-tap("Add this site to home"); check("add site")
-tap("Menu"); tap("Search engine: DuckDuckGo"); shot("08-engines"); tap("Brave Search"); check("engine")
-typeurl("ad blocking", 15); shot("09-search-brave"); check("search")
-tap("Home"); swipe_up(); shot("10-home-scrolled"); check("home with saved site")
-typeurl("www.w3schools.com/html/mov_bbb.mp4", 12); shot("11-video"); check("video page")
+tap("Menu"); shot("03-menu"); tap("Reader mode", 5); shot("04-reader"); check("reader mode")
+tap("Home"); tap("YouTube", 25); shot("05-youtube"); check("youtube")
+adb("shell", "input", "tap", "540", "900"); time.sleep(20); shot("06-youtube-video"); check("youtube video")
+tap("Tabs"); shot("07-tabs-sheet"); tap("New tab"); check("new tab")
+typeurl("speedtest.net", 25); shot("08-ad-heavy-site"); check("ad-heavy site")
+tap("Menu"); tap("Add this site to home"); check("add site")
+tap("Menu"); tap("More tools"); shot("09-more-tools"); tap("History"); shot("10-history"); check("history")
+adb("shell", "input", "keyevent", "4"); time.sleep(2)
+tap("Menu"); tap("Settings"); shot("11-settings"); tap_prefix("Search engine"); shot("12-engines"); tap("Brave Search"); check("engine")
+typeurl("ad blocking", 15); shot("13-search-brave"); check("search")
+tap("Home"); swipe_up(); shot("14-home-scrolled"); check("home with saved site")
+typeurl("www.w3schools.com/html/mov_bbb.mp4", 12); shot("15-video"); check("video page")
+tap("Menu"); tap("Settings"); tap_prefix("Playback speed"); shot("16-speed"); tap("1.5x"); check("speed")
 tap("Menu"); tap("Mini player", 4); adb("shell", "input", "keyevent", "3"); time.sleep(4)
-shot("12-mini-player"); say("pip: " + ("yes" if "pip" in adb("shell", "dumpsys", "activity", "activities").lower() and PKG in adb("shell", "dumpsys", "window", "windows") else "unclear"))
+shot("17-mini-player"); say("pip window: " + ("yes" if "pinned" in adb("shell", "dumpsys", "activity", "activities").lower() else "check screenshot"))
 adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity"); time.sleep(5)
-tap("Home"); shot("13-counter")
-tap("Menu"); tap("Clear my data"); shot("14-confirm-clear"); tap("Clear everything"); check("clear data")
+tap("Home"); shot("18-counter")
+tap("Menu"); tap("Settings"); tap_any("Clear my data"); shot("19-confirm-clear"); tap("Clear everything"); check("clear data")
 crash = adb("logcat", "-d", "-b", "crash").strip()
 say("crashes: " + (crash[-3000:] if crash else "none"))
