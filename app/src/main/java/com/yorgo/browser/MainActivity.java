@@ -2,24 +2,33 @@ package com.yorgo.browser;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Message;
+import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -28,15 +37,18 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.text.NumberFormat;
 import java.util.ArrayList;
 
 public class MainActivity extends Activity {
-    private static final int BG = 0xFF0E1013, CARD = 0xFF181B20, FIELD = 0xFF20242A;
-    private static final int TEXT = 0xFFF2F4F5, MUTED = 0xFF9AA1AA, MINT = 0xFF5DE2B5;
+    // Colors. Secondary text (MUTED) is about 7.4:1 on BG and 6.8:1 on CARD.
+    private static final int BG = 0xFF0E1013, CARD = 0xFF181B20, FIELD = 0xFF20242A, PRESSED = 0xFF262B32;
+    private static final int TEXT = 0xFFF2F4F5, MUTED = 0xFF9AA1AA, MINT = 0xFF5DE2B5, DANGER = 0xFFFF8A80;
     private static final int MAX_TABS = 8;
     private static final String SEARCH = "https://duckduckgo.com/?q=";
 
@@ -55,14 +67,26 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback fullscreenDone;
     private EditText address;
     private ProgressBar progress;
-    private TextView back, forward, tabCount;
+    private View back, forward, tabsButton;
+    private ImageView homeIcon;
+    private TextView tabCount;
+
+    // Bottom sheet used for the tab list and the menu.
+    private FrameLayout sheetLayer;
+    private View scrim;
+    private LinearLayout sheet;
+    private boolean sheetOpen;
+    private int bottomInset;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        WebView.setWebContentsDebuggingEnabled(false);
         blocker = new Blocker(this);
         blocker.start();
         unblockedSites = new java.util.HashSet<>(getPreferences(MODE_PRIVATE)
                 .getStringSet("off", new java.util.HashSet<>()));
+        edgeToEdge();
+
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         ui = column();
@@ -73,52 +97,30 @@ public class MainActivity extends Activity {
         pages.addView(homeView, match());
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setProgressTintList(ColorStateList.valueOf(MINT));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
         progress.setVisibility(View.INVISIBLE);
-        ui.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
+        ui.addView(progress, new LinearLayout.LayoutParams(-1, dp(2)));
 
-        address = new EditText(this);
-        address.setHint("Search or type a site");
-        address.setHintTextColor(MUTED);
-        address.setTextColor(TEXT);
-        address.setTextSize(15);
-        address.setSingleLine(true);
-        address.setSelectAllOnFocus(true);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setImeOptions(EditorInfo.IME_ACTION_GO);
-        address.setBackground(round(FIELD, 26));
-        address.setPadding(dp(18), dp(12), dp(18), dp(12));
-        address.setOnEditorActionListener((v, action, event) -> {
-            String typed = v.getText().toString().trim();
-            if (!typed.isEmpty()) open(toUrl(typed));
-            return true;
-        });
-        LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(-1, -2);
-        field.setMargins(dp(14), dp(6), dp(14), 0);
-        ui.addView(address, field);
+        ui.addView(buildSearchPill(), pillParams());
+        ui.addView(buildBar(), new LinearLayout.LayoutParams(-1, dp(56)));
 
-        LinearLayout bar = new LinearLayout(this);
-        back = barButton(bar, "\u2190", "Back", v -> goBack());
-        forward = barButton(bar, "\u2192", "Forward", v -> {
-            if (current.home && current.web.getUrl() != null) { current.home = false; show(); }
-            else if (current.web.canGoForward()) current.web.goForward();
-        });
-        barButton(bar, "\u2302", "Home", v -> { current.home = true; show(); });
-        tabCount = barButton(bar, "1", "Tabs", v -> showTabs());
-        barButton(bar, "\u22EE", "Menu", v -> showMenu());
-        ui.addView(bar, new LinearLayout.LayoutParams(-1, dp(56)));
-
-        // Keep content clear of the status bar, navigation bar and keyboard.
+        // Draw edge to edge, and keep content clear of the status bar, navigation bar and keyboard.
         ui.setOnApplyWindowInsetsListener((v, insets) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
                 android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                bottomInset = bars.bottom;
                 v.setPadding(i.left, i.top, i.right, i.bottom);
                 return WindowInsets.CONSUMED;
             }
+            bottomInset = insets.getStableInsetBottom();
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
         });
 
+        buildSheetLayer();
         setContentView(root);
         newTab();
     }
@@ -151,10 +153,12 @@ public class MainActivity extends Activity {
             if (visible) t.web.onResume(); else t.web.onPause();
         }
         homeView.setVisibility(current.home ? View.VISIBLE : View.GONE);
-        blockedLabel.setText(blocked.get() + " ads and trackers blocked since you opened the app");
+        blockedLabel.setText(NumberFormat.getIntegerInstance().format(blocked.get()));
         address.setText(current.home ? "" : current.web.getUrl());
         address.clearFocus();
         tabCount.setText(String.valueOf(tabs.size()));
+        tabsButton.setContentDescription("Tabs");
+        homeIcon.setImageTintList(ColorStateList.valueOf(current.home ? MINT : MUTED));
         progress.setVisibility(View.INVISIBLE);
         updateButtons();
     }
@@ -166,31 +170,68 @@ public class MainActivity extends Activity {
     }
 
     private void showTabs() {
-        String[] names = new String[tabs.size()];
-        for (int i = 0; i < names.length; i++) {
-            Tab t = tabs.get(i);
-            String title = t.home || t.web.getTitle() == null ? "Home" : t.web.getTitle();
-            names[i] = (t == current ? "\u25CF " : "") + title;
+        fillTabsSheet();
+        openSheet();
+    }
+
+    private void fillTabsSheet() {
+        startSheet("Tabs");
+        for (Tab t : tabs) {
+            String title = t.home ? "Home" : t.web.getTitle();
+            if (TextUtils.isEmpty(title)) title = t.host != null ? t.host : "Loading";
+            sheet.addView(tabRow(t, title), new LinearLayout.LayoutParams(-1, dp(56)));
         }
-        new AlertDialog.Builder(this).setTitle("Tabs")
-                .setItems(names, (d, i) -> { current = tabs.get(i); show(); })
-                .setPositiveButton("New tab", (d, w) -> newTab())
-                .setNegativeButton("Close this tab", (d, w) -> closeTab(current))
-                .show();
+        sheet.addView(sheetRow(R.drawable.ic_plus, "New tab", MINT, this::newTab),
+                new LinearLayout.LayoutParams(-1, dp(56)));
+    }
+
+    private View tabRow(Tab tab, String title) {
+        LinearLayout row = row();
+        View dot = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(tab == current ? MINT : Color.TRANSPARENT);
+        dot.setBackground(d);
+        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dotParams.setMarginEnd(dp(14));
+        row.addView(dot, dotParams);
+
+        TextView name = label(title, 16, TEXT);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+
+        ImageView close = icon(R.drawable.ic_close, MUTED);
+        close.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        close.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        close.setPadding(dp(12), dp(12), dp(12), dp(12));
+        close.setContentDescription("Close " + title);
+        close.setOnClickListener(v -> {
+            closeTab(tab);
+            if (sheetOpen) fillTabsSheet();
+        });
+        row.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        row.setOnClickListener(v -> { closeSheet(); current = tab; show(); });
+        return row;
     }
 
     private void showMenu() {
         String host = current.home ? null : current.host;
-        String toggle = host != null && unblockedSites.contains(host)
-                ? "Block ads on this site" : "Allow ads on this site";
-        String[] items = {"Reload", toggle, "Open in another browser", "Update app", "Clear my data"};
-        new AlertDialog.Builder(this).setItems(items, (d, i) -> {
-            if (i == 0 && !current.home) current.web.reload();
-            if (i == 1) toggleBlocking(host);
-            if (i == 2) openOutside();
-            if (i == 3) updateApp();
-            if (i == 4) clearData();
-        }).show();
+        boolean allowed = host != null && unblockedSites.contains(host);
+        startSheet(null);
+        int h = dp(56);
+        sheet.addView(sheetRow(R.drawable.ic_reload, "Reload", TEXT,
+                () -> { if (!current.home) current.web.reload(); }), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_shield, allowed ? "Block ads on this site" : "Allow ads on this site",
+                TEXT, () -> toggleBlocking(host)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_external, "Open in another browser", TEXT, this::openOutside),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_download, "Update app", TEXT, this::updateApp),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_trash, "Clear my data", DANGER, this::clearData),
+                new LinearLayout.LayoutParams(-1, h));
+        openSheet();
     }
 
     private void toggleBlocking(String host) {
@@ -244,9 +285,11 @@ public class MainActivity extends Activity {
         address.setText(url);
     }
 
+    // Note: onReceivedSslError is deliberately not overridden, so bad certificates are always refused.
     @SuppressLint("SetJavaScriptEnabled")
     private WebView buildWebView(Tab tab) {
         WebView web = new WebView(this);
+        web.setBackgroundColor(BG);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -294,6 +337,13 @@ public class MainActivity extends Activity {
                 if (!address.hasFocus()) address.setText(url);
                 updateButtons();
             }
+            // A crashed page must not take the whole app down: close just that tab.
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (fullscreen != null && tab == current) exitFullscreen();
+                if (tabs.contains(tab) && tab.web == view) closeTab(tab);
+                toast("A page stopped working and was closed");
+                return true;
+            }
         });
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -333,6 +383,7 @@ public class MainActivity extends Activity {
 
     private void enterFullscreen(View view, WebChromeClient.CustomViewCallback done) {
         if (fullscreen != null) { done.onCustomViewHidden(); return; }
+        hideSheetNow();
         fullscreen = view;
         fullscreenDone = done;
         view.setBackgroundColor(Color.BLACK);
@@ -354,6 +405,20 @@ public class MainActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
+    private static final int LAYOUT_FLAGS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+
+    /** Lays the app out behind the status and navigation bars; the insets listener pads it back. */
+    @SuppressWarnings("deprecation")
+    private void edgeToEdge() {
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (android.os.Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
+        if (android.os.Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        else getWindow().getDecorView().setSystemUiVisibility(LAYOUT_FLAGS);
+    }
+
+    @SuppressWarnings("deprecation")
     private void systemBars(boolean visible) {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = getWindow().getInsetsController();
@@ -361,8 +426,8 @@ public class MainActivity extends Activity {
             c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             if (visible) c.show(WindowInsets.Type.systemBars()); else c.hide(WindowInsets.Type.systemBars());
         } else {
-            getWindow().getDecorView().setSystemUiVisibility(visible ? 0
-                    : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            getWindow().getDecorView().setSystemUiVisibility(visible ? LAYOUT_FLAGS
+                    : LAYOUT_FLAGS | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         }
     }
@@ -377,7 +442,8 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (fullscreen != null) exitFullscreen();
+        if (sheetOpen) closeSheet();
+        else if (fullscreen != null) exitFullscreen();
         else if (!current.home) goBack();
         else if (tabs.size() > 1) closeTab(current);
         else super.onBackPressed();
@@ -398,19 +464,41 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    // ---------- views ----------
+    // ---------- home screen ----------
 
     private View buildHome() {
         LinearLayout home = column();
         home.setBackgroundColor(BG);
         home.setClickable(true);
-        home.setPadding(dp(20), dp(36), dp(20), 0);
-        home.addView(label("My Browser", 34, TEXT));
-        blockedLabel = label("", 14, MINT);
-        home.addView(blockedLabel);
+        home.setPadding(dp(24), dp(40), dp(24), 0);
+
+        LinearLayout status = new LinearLayout(this);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.addView(icon(R.drawable.ic_shield, MINT), new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView on = label("Protection on", 14, MINT);
+        on.setPadding(dp(8), 0, 0, 0);
+        status.addView(on);
+        home.addView(status);
+
+        // The one big thing on the screen: how much was blocked.
+        blockedLabel = label("0", 64, TEXT);
+        blockedLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        blockedLabel.setLetterSpacing(-0.04f);
+        blockedLabel.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(-2, -2);
+        countParams.topMargin = dp(18);
+        home.addView(blockedLabel, countParams);
+        TextView caption = label("ads and trackers blocked", 15, MUTED);
+        caption.setPadding(0, dp(4), 0, 0);
+        home.addView(caption);
+
+        TextView section = label("Shortcuts", 13, MUTED);
+        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(-2, -2);
+        sectionParams.topMargin = dp(44);
+        sectionParams.bottomMargin = dp(12);
+        home.addView(section, sectionParams);
 
         LinearLayout row = new LinearLayout(this);
-        row.setPadding(0, dp(32), 0, 0);
         String[][] sites = {
                 {"Y", "YouTube", "https://m.youtube.com"},
                 {"G", "Google", "https://www.google.com"},
@@ -420,26 +508,223 @@ public class MainActivity extends Activity {
             LinearLayout cell = column();
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             TextView tile = label(site[0], 22, MINT);
+            tile.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             tile.setGravity(Gravity.CENTER);
             tile.setBackground(round(CARD, 18));
+            tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             cell.addView(tile, new LinearLayout.LayoutParams(dp(60), dp(60)));
             TextView name = label(site[1], 12, MUTED);
             name.setPadding(0, dp(8), 0, 0);
             cell.addView(name, new LinearLayout.LayoutParams(-2, -2));
             cell.setOnClickListener(v -> open(site[2]));
+            pressable(cell, 0.94f);
             row.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
         }
         home.addView(row);
         return home;
     }
 
-    private TextView barButton(LinearLayout bar, String icon, String name, View.OnClickListener tap) {
-        TextView b = label(icon, 22, MUTED);
-        b.setGravity(Gravity.CENTER);
-        b.setContentDescription(name);
-        b.setOnClickListener(tap);
-        bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1));
-        return b;
+    // ---------- bottom controls ----------
+
+    private View buildSearchPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(round(FIELD, 26));
+        pill.setPadding(dp(16), 0, dp(8), 0);
+        pill.addView(icon(R.drawable.ic_search, MINT), new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+        address = new EditText(this);
+        address.setHint("Search or type a site");
+        address.setHintTextColor(MUTED);
+        address.setTextColor(TEXT);
+        address.setTextSize(16);
+        address.setSingleLine(true);
+        address.setSelectAllOnFocus(true);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(EditorInfo.IME_ACTION_GO);
+        address.setBackground(null);
+        address.setPadding(dp(12), 0, dp(8), 0);
+        address.setOnEditorActionListener((v, action, event) -> {
+            String typed = v.getText().toString().trim();
+            if (!typed.isEmpty()) open(toUrl(typed));
+            return true;
+        });
+        pill.addView(address, new LinearLayout.LayoutParams(0, -1, 1));
+        pill.setOnClickListener(v -> {
+            address.requestFocus();
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(address, 0);
+        });
+        return pill;
+    }
+
+    private LinearLayout.LayoutParams pillParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(52));
+        p.setMargins(dp(14), dp(8), dp(14), 0);
+        return p;
+    }
+
+    private View buildBar() {
+        LinearLayout bar = new LinearLayout(this);
+        back = barButton(bar, R.drawable.ic_back, "Back", v -> goBack());
+        forward = barButton(bar, R.drawable.ic_forward, "Forward", v -> {
+            if (current.home && current.web.getUrl() != null) { current.home = false; show(); }
+            else if (current.web.canGoForward()) current.web.goForward();
+        });
+        FrameLayout home = barButton(bar, R.drawable.ic_home, "Home", v -> { current.home = true; show(); });
+        homeIcon = (ImageView) home.getChildAt(0);
+        FrameLayout tabsCell = barButton(bar, R.drawable.ic_tabs, "Tabs", v -> showTabs());
+        tabCount = label("1", 11, MUTED);
+        tabCount.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tabCount.setGravity(Gravity.CENTER);
+        tabCount.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tabsCell.addView(tabCount, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        tabsButton = tabsCell;
+        barButton(bar, R.drawable.ic_menu, "Menu", v -> showMenu());
+        return bar;
+    }
+
+    /** A 48dp-plus touch target holding a 24dp icon. */
+    private FrameLayout barButton(LinearLayout bar, int drawable, String name, View.OnClickListener tap) {
+        FrameLayout cell = new FrameLayout(this);
+        cell.addView(icon(drawable, MUTED), new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        cell.setContentDescription(name);
+        cell.setOnClickListener(tap);
+        pressable(cell, 0.86f);
+        bar.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
+        return cell;
+    }
+
+    // ---------- bottom sheet ----------
+
+    private void buildSheetLayer() {
+        sheetLayer = new FrameLayout(this);
+        sheetLayer.setVisibility(View.GONE);
+        scrim = new View(this);
+        scrim.setBackgroundColor(0x99000000);
+        scrim.setOnClickListener(v -> closeSheet());
+        scrim.setContentDescription("Close");
+        sheetLayer.addView(scrim, match());
+
+        sheet = column();
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD);
+        float r = dp(24);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        sheet.setBackground(bg);
+        sheet.setClickable(true);
+        sheetLayer.addView(sheet, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        root.addView(sheetLayer, match());
+    }
+
+    /** Clears the sheet and adds its grabber and optional title. */
+    private void startSheet(String title) {
+        sheet.removeAllViews();
+        View grabber = new View(this);
+        grabber.setBackground(round(0xFF3A3F47, 3));
+        LinearLayout.LayoutParams g = new LinearLayout.LayoutParams(dp(36), dp(5));
+        g.gravity = Gravity.CENTER_HORIZONTAL;
+        g.setMargins(0, dp(10), 0, dp(title == null ? 10 : 6));
+        sheet.addView(grabber, g);
+        if (title != null) {
+            TextView t = label(title, 17, TEXT);
+            t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            t.setPadding(dp(24), dp(8), dp(24), dp(8));
+            sheet.addView(t);
+        }
+        sheet.setPadding(0, 0, 0, bottomInset + dp(12));
+    }
+
+    private View sheetRow(int drawable, String text, int color, Runnable action) {
+        LinearLayout row = row();
+        row.addView(icon(drawable, color), new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView name = label(text, 16, color);
+        name.setPadding(dp(16), 0, 0, 0);
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setOnClickListener(v -> { closeSheet(); action.run(); });
+        return row;
+    }
+
+    private LinearLayout row() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(24), 0, dp(12), 0);
+        // Highlight on touch-down, no ripple flash.
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(PRESSED));
+        states.addState(new int[]{}, new ColorDrawable(Color.TRANSPARENT));
+        row.setBackground(states);
+        return row;
+    }
+
+    private void openSheet() {
+        if (sheetOpen) return;
+        sheetOpen = true;
+        hideKeyboard();
+        sheet.animate().cancel();
+        scrim.animate().cancel();
+        sheetLayer.setVisibility(View.VISIBLE);
+        if (reducedMotion()) {
+            sheet.setTranslationY(0);
+            scrim.setAlpha(1f);
+            return;
+        }
+        // Start off screen so the first frame never shows the sheet in place.
+        sheet.setTranslationY(root.getHeight());
+        scrim.setAlpha(0f);
+        sheet.post(() -> {
+            if (!sheetOpen) return;
+            sheet.setTranslationY(sheet.getHeight());
+            sheet.animate().translationY(0).setDuration(280)
+                    .setInterpolator(new DecelerateInterpolator(2f)).start();
+            scrim.animate().alpha(1f).setDuration(220).start();
+        });
+    }
+
+    /** Leaves the way it came in: back down to the bottom edge. */
+    private void closeSheet() {
+        if (!sheetOpen) return;
+        sheetOpen = false;
+        if (reducedMotion()) { hideSheetNow(); return; }
+        sheet.animate().translationY(sheet.getHeight()).setDuration(200)
+                .setInterpolator(new AccelerateInterpolator(1.5f))
+                .withEndAction(() -> { if (!sheetOpen) sheetLayer.setVisibility(View.GONE); }).start();
+        scrim.animate().alpha(0f).setDuration(200).start();
+    }
+
+    private void hideSheetNow() {
+        sheetOpen = false;
+        sheet.animate().cancel();
+        scrim.animate().cancel();
+        sheetLayer.setVisibility(View.GONE);
+    }
+
+    // ---------- small helpers ----------
+
+    /** Shrinks a control the instant a finger lands, and eases it back on release. */
+    @SuppressLint("ClickableViewAccessibility")
+    private void pressable(View v, float scale) {
+        DecelerateInterpolator ease = new DecelerateInterpolator();
+        v.setOnTouchListener((view, e) -> {
+            if (reducedMotion()) return false;
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN)
+                view.animate().scaleX(scale).scaleY(scale).setDuration(120).setInterpolator(ease).start();
+            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL)
+                view.animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(ease).start();
+            return false;
+        });
+    }
+
+    private boolean reducedMotion() {
+        return Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
+    }
+
+    private ImageView icon(int drawable, int color) {
+        ImageView i = new ImageView(this);
+        i.setImageResource(drawable);
+        i.setImageTintList(ColorStateList.valueOf(color));
+        i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return i;
     }
 
     private LinearLayout column() {
