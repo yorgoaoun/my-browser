@@ -50,7 +50,26 @@ public class MainActivity extends Activity {
     private static final int BG = 0xFF0E1013, CARD = 0xFF181B20, FIELD = 0xFF20242A, PRESSED = 0xFF262B32;
     private static final int TEXT = 0xFFF2F4F5, MUTED = 0xFF9AA1AA, MINT = 0xFF5DE2B5, DANGER = 0xFFFF8A80;
     private static final int MAX_TABS = 8;
-    private static final String SEARCH = "https://duckduckgo.com/?q=";
+    /** Search engines: name, then the address the search words are added to. */
+    private static final String[][] ENGINES = {
+            {"DuckDuckGo", "https://duckduckgo.com/?q="},
+            {"Google", "https://www.google.com/search?q="},
+            {"Brave Search", "https://search.brave.com/search?q="},
+            {"Bing", "https://www.bing.com/search?q="},
+            {"Startpage", "https://www.startpage.com/do/search?q="}};
+    private static String search = ENGINES[0][1];
+
+    /** Built-in shortcuts: letter, name, address. */
+    private static final String[][] WATCH = {
+            {"Y", "YouTube", "https://m.youtube.com"},
+            {"V", "Vimeo", "https://vimeo.com/watch"},
+            {"D", "Dailymotion", "https://www.dailymotion.com"},
+            {"T", "Twitch", "https://m.twitch.tv"}};
+    private static final String[][] BROWSE = {
+            {"G", "Google", "https://www.google.com"},
+            {"W", "Wikipedia", "https://www.wikipedia.org"},
+            {"N", "News", "https://news.google.com"},
+            {"R", "Reddit", "https://www.reddit.com"}};
 
     /** A tab with home == true shows the start screen instead of its page. */
     private static class Tab { WebView web; boolean home = true; volatile String host; }
@@ -70,6 +89,9 @@ public class MainActivity extends Activity {
     private View back, forward, tabsButton;
     private ImageView homeIcon;
     private TextView tabCount;
+    private View pillView, barView;
+    private LinearLayout savedRow;
+    private TextView savedTitle;
 
     // Bottom sheet used for the tab list and the menu.
     private FrameLayout sheetLayer;
@@ -85,6 +107,8 @@ public class MainActivity extends Activity {
         blocker.start();
         unblockedSites = new java.util.HashSet<>(getPreferences(MODE_PRIVATE)
                 .getStringSet("off", new java.util.HashSet<>()));
+        String savedEngine = getPreferences(MODE_PRIVATE).getString("engine", null);
+        for (String[] e : ENGINES) if (e[1].equals(savedEngine)) search = e[1];
         edgeToEdge();
 
         root = new FrameLayout(this);
@@ -102,8 +126,10 @@ public class MainActivity extends Activity {
         progress.setVisibility(View.INVISIBLE);
         ui.addView(progress, new LinearLayout.LayoutParams(-1, dp(2)));
 
-        ui.addView(buildSearchPill(), pillParams());
-        ui.addView(buildBar(), new LinearLayout.LayoutParams(-1, dp(56)));
+        pillView = buildSearchPill();
+        ui.addView(pillView, pillParams());
+        barView = buildBar();
+        ui.addView(barView, new LinearLayout.LayoutParams(-1, dp(56)));
 
         // Draw edge to edge, and keep content clear of the status bar, navigation bar and keyboard.
         ui.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -225,6 +251,12 @@ public class MainActivity extends Activity {
                 () -> { if (!current.home) current.web.reload(); }), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_shield, allowed ? "Block ads on this site" : "Allow ads on this site",
                 TEXT, () -> toggleBlocking(host)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_pip, "Mini player", TEXT, this::miniPlayer),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_plus, "Add this site to home", TEXT, this::addCurrentSite),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_search, "Search engine: " + engineName(), TEXT,
+                () -> sheet.post(this::showEngines)), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_external, "Open in another browser", TEXT, this::openOutside),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_download, "Update app", TEXT, this::updateApp),
@@ -241,6 +273,141 @@ public class MainActivity extends Activity {
         unblockedSites = next;
         getPreferences(MODE_PRIVATE).edit().putStringSet("off", next).apply();
         current.web.reload();
+    }
+
+    private String engineName() {
+        for (String[] e : ENGINES) if (e[1].equals(search)) return e[0];
+        return ENGINES[0][0];
+    }
+
+    private void showEngines() {
+        startSheet("Search engine");
+        for (String[] e : ENGINES) {
+            boolean chosen = e[1].equals(search);
+            sheet.addView(sheetRow(R.drawable.ic_search, e[0] + (chosen ? "  \u2713" : ""), chosen ? MINT : TEXT, () -> {
+                search = e[1];
+                getPreferences(MODE_PRIVATE).edit().putString("engine", e[1]).apply();
+                toast(e[0] + " is now your search engine");
+            }), new LinearLayout.LayoutParams(-1, dp(56)));
+        }
+        openSheet();
+    }
+
+    // ---------- your own shortcuts ----------
+
+    /** Saved as lines of "name<TAB>address", newest last. */
+    private ArrayList<String[]> savedSites() {
+        ArrayList<String[]> out = new ArrayList<>();
+        String raw = getPreferences(MODE_PRIVATE).getString("sites", "");
+        for (String line : raw.split("\n")) {
+            String[] p = line.split("\t", 2);
+            if (p.length == 2 && p[1].startsWith("https://")) out.add(p);
+        }
+        return out;
+    }
+
+    private void saveSites(ArrayList<String[]> sites) {
+        StringBuilder b = new StringBuilder();
+        for (String[] p : sites) b.append(p[0]).append('\t').append(p[1]).append('\n');
+        getPreferences(MODE_PRIVATE).edit().putString("sites", b.toString()).apply();
+        refreshSaved();
+    }
+
+    private void addCurrentSite() {
+        String url = current.home ? null : current.web.getUrl();
+        if (url == null || !url.startsWith("https://")) { toast("Open a site first"); return; }
+        ArrayList<String[]> sites = savedSites();
+        for (String[] p : sites) if (p[1].equals(url)) { toast("Already on your home screen"); return; }
+        if (sites.size() >= 12) { toast("Home is full. Hold a shortcut to remove it"); return; }
+        String name = current.web.getTitle();
+        if (TextUtils.isEmpty(name)) name = current.host;
+        if (name == null) name = "Site";
+        name = name.replace('\t', ' ').replace('\n', ' ').trim();
+        if (name.length() > 18) name = name.substring(0, 18).trim();
+        sites.add(new String[]{name, url});
+        saveSites(sites);
+        toast("Added to home");
+    }
+
+    private void removeSite(String url) {
+        ArrayList<String[]> sites = savedSites();
+        for (int i = sites.size() - 1; i >= 0; i--) if (sites.get(i)[1].equals(url)) sites.remove(i);
+        saveSites(sites);
+        toast("Removed from home");
+    }
+
+    // ---------- mini player (picture-in-picture) ----------
+
+    private boolean canMiniPlay() {
+        return android.os.Build.VERSION.SDK_INT >= 26
+                && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private void miniPlayer() {
+        if (!canMiniPlay()) { toast("Your phone doesn't support the mini player"); return; }
+        if (current.home) { toast("Play a video first"); return; }
+        // Fit the page's video to the window, so the mini player shows the video and not the whole page.
+        if (fullscreen == null) current.web.evaluateJavascript(FOCUS_VIDEO, null);
+        enterPip();
+    }
+
+    private static final String FOCUS_VIDEO = "(function(){var v=document.querySelector('video');if(!v)return;"
+            + "v.scrollIntoView({block:'center'});if(v.paused)v.play().catch(function(){});})()";
+
+    private void enterPip() {
+        try {
+            android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(new android.util.Rational(16, 9));
+            enterPictureInPictureMode(b.build());
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            toast("The mini player couldn't start");
+        }
+    }
+
+    /** Leaving the app while a video is full screen turns it into a floating mini player. */
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (fullscreen != null && canMiniPlay()) enterPip();
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean inPip, android.content.res.Configuration config) {
+        super.onPictureInPictureModeChanged(inPip, config);
+        hideSheetNow();
+        int bars = inPip ? View.GONE : View.VISIBLE;
+        progress.setVisibility(inPip ? View.GONE : View.INVISIBLE);
+        pillView.setVisibility(bars);
+        barView.setVisibility(bars);
+    }
+
+    /** Closing the mini player with its X stops the video too. */
+    @Override protected void onStop() {
+        super.onStop();
+        if (current != null && !isInPip()) current.web.onPause();
+    }
+
+    private boolean isInPip() {
+        return android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
+    }
+
+    // ---------- downloads ----------
+
+    private void download(String url, String agent, String disposition, String mime) {
+        if (url == null || !url.startsWith("https://")) { toast("Only secure downloads are allowed"); return; }
+        String name = android.webkit.URLUtil.guessFileName(url, disposition, mime);
+        try {
+            android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url));
+            String cookies = CookieManager.getInstance().getCookie(url);
+            if (cookies != null) r.addRequestHeader("Cookie", cookies);
+            if (agent != null) r.addRequestHeader("User-Agent", agent);
+            if (mime != null) r.setMimeType(mime);
+            r.setTitle(name);
+            r.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            r.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
+            ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+            toast("Downloading " + name);
+        } catch (RuntimeException e) {
+            toast("This download couldn't start");
+        }
     }
 
     /** Downloads the newest version in the phone's browser; opening the file installs it. */
@@ -275,7 +442,7 @@ public class MainActivity extends Activity {
         if (typed.startsWith("https://")) return typed;
         if (typed.startsWith("http://")) return "https://" + typed.substring(7);
         if (!typed.contains(" ") && typed.contains(".")) return "https://" + typed;
-        return SEARCH + Uri.encode(typed);
+        return search + Uri.encode(typed);
     }
 
     private void open(String url) {
@@ -367,7 +534,7 @@ public class MainActivity extends Activity {
             @Override public void onHideCustomView() { exitFullscreen(); }
         });
 
-        web.setDownloadListener((url, agent, disposition, mime, length) -> toast("Downloads are not ready yet"));
+        web.setDownloadListener((url, agent, disposition, mime, length) -> download(url, agent, disposition, mime));
         return web;
     }
 
@@ -451,12 +618,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
-        if (current != null) current.web.onPause();
+        // In the mini player the activity is paused but the video must keep playing.
+        if (current != null && !isInPip()) current.web.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
         if (current != null && !current.home) current.web.onResume();
+        refreshSaved();
     }
 
     @Override protected void onDestroy() {
@@ -492,19 +661,53 @@ public class MainActivity extends Activity {
         caption.setPadding(0, dp(4), 0, 0);
         home.addView(caption);
 
-        TextView section = label("Shortcuts", 13, MUTED);
-        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(-2, -2);
-        sectionParams.topMargin = dp(44);
-        sectionParams.bottomMargin = dp(12);
-        home.addView(section, sectionParams);
+        home.addView(sectionTitle("Watch"), sectionParams(44));
+        home.addView(shortcutRow(WATCH, false));
+        home.addView(sectionTitle("Browse"), sectionParams(28));
+        home.addView(shortcutRow(BROWSE, false));
+        savedTitle = sectionTitle("Your sites");
+        home.addView(savedTitle, sectionParams(28));
+        savedRow = column();
+        home.addView(savedRow);
+        TextView hint = label("Add any site from the menu. Hold a shortcut to remove it.", 13, MUTED);
+        hint.setPadding(0, dp(28), 0, dp(32));
+        home.addView(hint);
 
-        LinearLayout row = new LinearLayout(this);
-        String[][] sites = {
-                {"Y", "YouTube", "https://m.youtube.com"},
-                {"G", "Google", "https://www.google.com"},
-                {"N", "News", "https://news.google.com"},
-                {"W", "Wiki", "https://www.wikipedia.org"}};
-        for (String[] site : sites) {
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(home, new FrameLayout.LayoutParams(-1, -2));
+        return scroll;
+    }
+
+    private TextView sectionTitle(String text) {
+        TextView t = label(text, 13, MUTED);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setLetterSpacing(0.02f);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams sectionParams(int top) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.topMargin = dp(top);
+        p.bottomMargin = dp(12);
+        return p;
+    }
+
+    /** Rows of four tiles. Your own sites can be removed by holding them. */
+    private View shortcutRow(String[][] sites, boolean removable) {
+        LinearLayout rows = column();
+        LinearLayout row = null;
+        for (int i = 0; i < sites.length; i++) {
+            if (i % 4 == 0) {
+                row = new LinearLayout(this);
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+                if (i > 0) rp.topMargin = dp(16);
+                rows.addView(row, rp);
+            }
+            String[] site = sites[i];
             LinearLayout cell = column();
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             TextView tile = label(site[0], 22, MINT);
@@ -514,14 +717,36 @@ public class MainActivity extends Activity {
             tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             cell.addView(tile, new LinearLayout.LayoutParams(dp(60), dp(60)));
             TextView name = label(site[1], 12, MUTED);
-            name.setPadding(0, dp(8), 0, 0);
-            cell.addView(name, new LinearLayout.LayoutParams(-2, -2));
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setGravity(Gravity.CENTER);
+            name.setPadding(dp(2), dp(8), dp(2), 0);
+            cell.addView(name, new LinearLayout.LayoutParams(-1, -2));
+            cell.setContentDescription(site[1]);
             cell.setOnClickListener(v -> open(site[2]));
+            if (removable) cell.setOnLongClickListener(v -> { removeSite(site[2]); return true; });
             pressable(cell, 0.94f);
             row.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        home.addView(row);
-        return home;
+        // Keep tiles the same width when the last row isn't full.
+        if (row != null) for (int k = sites.length % 4; k > 0 && k < 4; k++)
+            row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        return rows;
+    }
+
+    private void refreshSaved() {
+        if (savedRow == null) return;
+        ArrayList<String[]> saved = savedSites();
+        savedRow.removeAllViews();
+        savedTitle.setVisibility(saved.isEmpty() ? View.GONE : View.VISIBLE);
+        if (saved.isEmpty()) return;
+        String[][] tiles = new String[saved.size()][];
+        for (int i = 0; i < tiles.length; i++) {
+            String n = saved.get(i)[0];
+            String letter = n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase();
+            tiles[i] = new String[]{letter, n, saved.get(i)[1]};
+        }
+        savedRow.addView(shortcutRow(tiles, true));
     }
 
     // ---------- bottom controls ----------
