@@ -127,6 +127,7 @@ final class Blocker {
     boolean shouldBlock(Uri url, String pageHost) {
         String host = url.getHost();
         if (host == null) return false;
+        if (isYouTubeAd(host, url.getEncodedPath())) return true;
         Rules r = rules;
         boolean thirdParty = pageHost != null && !site(host).equals(site(pageHost));
         String path = url.getEncodedPath() + (url.getEncodedQuery() == null ? "" : "?" + url.getEncodedQuery());
@@ -139,6 +140,14 @@ final class Blocker {
             if (starts != null) for (String start : starts) if (path.startsWith(start)) blocked = true;
         }
         return blocked;
+    }
+
+    /** YouTube's own ad and ad-tracking addresses. Video files (googlevideo.com) are never touched. */
+    private static boolean isYouTubeAd(String host, String path) {
+        if (path == null) return false;
+        if (!(host.equals("youtube.com") || host.endsWith(".youtube.com"))) return false;
+        return path.startsWith("/pagead/") || path.startsWith("/api/stats/ads") || path.startsWith("/ptracking")
+                || path.contains("get_midroll_");
     }
 
     /** JavaScript that hides the empty boxes ads and cookie banners leave behind. */
