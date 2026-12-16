@@ -4,10 +4,12 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to save the encrypted key once and publish releases
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -17,27 +19,40 @@ jobs:
       - name: Get filter lists
         run: |
           mkdir -p app/src/main/assets
-          curl -fsSL --retry 3 https://easylist.to/easylist/easylist.txt -o app/src/main/assets/easylist.txt
-          curl -fsSL --retry 3 https://easylist.to/easylist/easyprivacy.txt -o app/src/main/assets/easyprivacy.txt
-          curl -fsSL --retry 3 https://secure.fanboy.co.nz/fanboy-cookiemonster.txt -o app/src/main/assets/cookies.txt
-      - name: Create the permanent signing key once
+          curl -fsSL --proto '=https' --retry 3 https://easylist.to/easylist/easylist.txt -o app/src/main/assets/easylist.txt
+          curl -fsSL --proto '=https' --retry 3 https://easylist.to/easylist/easyprivacy.txt -o app/src/main/assets/easyprivacy.txt
+          curl -fsSL --proto '=https' --retry 3 https://secure.fanboy.co.nz/fanboy-cookiemonster.txt -o app/src/main/assets/cookies.txt
+      - name: Get the permanent signing key
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$SIGNING_PASSWORD" ] || [ -f signing/release.p12 ]; then exit 0; fi
-          if [ ${#SIGNING_PASSWORD} -lt 20 ]; then echo "SIGNING_PASSWORD must be at least 20 characters"; exit 1; fi
+          if [ -z "$SIGNING_PASSWORD" ]; then echo "No SIGNING_PASSWORD secret: building a test version only."; exit 0; fi
+          if [ ${#SIGNING_PASSWORD} -lt 32 ]; then echo "SIGNING_PASSWORD must be at least 32 random characters"; exit 1; fi
           mkdir -p signing
-          keytool -genkeypair -storetype PKCS12 -keystore signing/release.p12 -alias app -keyalg RSA -keysize 4096 \
+          # Best: the key lives only in a private secret and never in the public code.
+          if [ -n "$KEYSTORE_BASE64" ]; then echo "$KEYSTORE_BASE64" | base64 -d > signing/release.p12; exit 0; fi
+          if [ -f signing/release.p12 ]; then exit 0; fi
+          # Otherwise create it once, strongly encrypted, and save it in the repository.
+          keytool -J-Dkeystore.pkcs12.keyPbeIterationCount=600000 -J-Dkeystore.pkcs12.macIterationCount=600000 \
+            -genkeypair -storetype PKCS12 -keystore signing/release.p12 -alias app -keyalg RSA -keysize 4096 \
             -validity 10000 -dname "CN=My Browser" -storepass:env SIGNING_PASSWORD -keypass:env SIGNING_PASSWORD
           git config user.name build && git config user.email build@users.noreply.github.com
           git add signing/release.p12 && git commit -m "Add encrypted signing key" && git push
-      - run: gradle assembleDebug --no-daemon
+      - name: Build
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-      - name: Publish test app
+        run: |
+          if [ -n "$SIGNING_PASSWORD" ] && [ -f signing/release.p12 ]; then
+            gradle assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk my-browser.apk
+          else
+            gradle assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk my-browser.apk
+          fi
+      - name: Publish app
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk my-browser.apk
-          gh release create "test-$GITHUB_RUN_NUMBER" my-browser.apk --latest --target "$(git rev-parse HEAD)" \
+          gh release create "build-$GITHUB_RUN_NUMBER" my-browser.apk --latest --target "$(git rev-parse HEAD)" \
             --title "Build $GITHUB_RUN_NUMBER" --notes "Ad and tracker blocking."
