@@ -16,7 +16,13 @@ android {
         signingConfigs {
             permanent { storeFile key; storeType 'pkcs12'; storePassword password; keyAlias 'app'; keyPassword password }
         }
-        buildTypes { debug { signingConfig signingConfigs.permanent } }
     }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (key.exists() && password) signingConfig signingConfigs.permanent
+        }
+    }
+    lint { checkReleaseBuilds false }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
