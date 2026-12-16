@@ -78,6 +78,9 @@ public class MainActivity extends Activity {
     private Tab current;
     private Blocker blocker;
     private Privacy privacy;
+    private Reading reading;
+    private Tools tools; // history, find in page, share, desktop site, text size
+    private Video video;
     private TextView blockedLabel;
     private final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
     private volatile java.util.Set<String> unblockedSites = new java.util.HashSet<>();
@@ -107,6 +110,7 @@ public class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(false);
         blocker = new Blocker(this);
         blocker.start();
+        reading = new Reading(this);
         unblockedSites = new java.util.HashSet<>(getPreferences(MODE_PRIVATE)
                 .getStringSet("off", new java.util.HashSet<>()));
         String savedEngine = getPreferences(MODE_PRIVATE).getString("engine", null);
@@ -128,6 +132,10 @@ public class MainActivity extends Activity {
         progress.setVisibility(View.INVISIBLE);
         ui.addView(progress, new LinearLayout.LayoutParams(-1, dp(2)));
 
+        tools = new Tools(this);
+        LinearLayout.LayoutParams findParams = new LinearLayout.LayoutParams(-1, dp(52));
+        findParams.setMargins(dp(16), dp(8), dp(16), 0);
+        ui.addView(tools.findBar(), findParams);
         pillView = buildSearchPill();
         ui.addView(pillView, pillParams());
         barView = buildBar();
@@ -149,6 +157,7 @@ public class MainActivity extends Activity {
         });
 
         buildSheetLayer();
+        video = new Video(this, () -> current == null || current.home ? null : current.web);
         privacy = new Privacy(this, root);
         setContentView(root);
         newTab();
@@ -170,12 +179,14 @@ public class MainActivity extends Activity {
     private void closeTab(Tab tab) {
         tabs.remove(tab);
         pages.removeView(tab.web);
+        Reading.forgetPrivate(tab.web);
         tab.web.destroy();
         if (tabs.isEmpty()) newTab();
         else { if (current == tab) current = tabs.get(tabs.size() - 1); show(); }
     }
 
     private void show() {
+        if (tools != null && tools.findOpen()) tools.closeFind();
         hideKeyboard();
         for (Tab t : tabs) {
             boolean visible = t == current && !t.home;
@@ -201,6 +212,33 @@ public class MainActivity extends Activity {
         forward.setAlpha(canForward ? 1f : 0.45f);
     }
 
+    // ---------- reading features ----------
+
+    private void newPrivateTab() {
+        int before = tabs.size();
+        newTab();
+        if (tabs.size() == before) return; // tab limit reached
+        Reading.markPrivate(current.web);
+        toast("Private tab: history isn't saved. Cookies are shared with other tabs");
+    }
+
+    private void readerMode() {
+        if (current.home) { toast("Open an article first"); return; }
+        reading.toggleReader(current.web);
+    }
+
+    private void translatePage() {
+        String url = current.home ? null : Reading.translateUrl(current.web.getUrl());
+        if (url == null) { toast("Open a site first"); return; }
+        open(url);
+    }
+
+    private void toggleDarkPages() {
+        reading.toggleDark();
+        for (Tab t : tabs) reading.applyDark(t.web);
+        if (!current.home) current.web.reload();
+    }
+
     private void showTabs() {
         fillTabsSheet();
         openSheet();
@@ -211,9 +249,12 @@ public class MainActivity extends Activity {
         for (Tab t : tabs) {
             String title = t.home ? "Home" : t.web.getTitle();
             if (TextUtils.isEmpty(title)) title = t.host != null ? t.host : "Loading";
+            if (Reading.isPrivate(t.web)) title = "Private \u00B7 " + title;
             sheet.addView(tabRow(t, title), new LinearLayout.LayoutParams(-1, dp(56)));
         }
         sheet.addView(sheetRow(R.drawable.ic_plus, "New tab", MINT, this::newTab),
+                new LinearLayout.LayoutParams(-1, dp(56)));
+        sheet.addView(sheetRow(R.drawable.ic_private, "New private tab", TEXT, this::newPrivateTab),
                 new LinearLayout.LayoutParams(-1, dp(56)));
     }
 
@@ -248,6 +289,7 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** Page actions first; settings one level deeper so the menu fits on one screen. */
     private void showMenu() {
         String host = current.home ? null : current.host;
         boolean allowed = host != null && unblockedSites.contains(host);
@@ -255,25 +297,130 @@ public class MainActivity extends Activity {
         int h = dp(56);
         sheet.addView(sheetRow(R.drawable.ic_reload, "Reload", TEXT,
                 () -> { if (!current.home) current.web.reload(); }), new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_shield, allowed ? "Block ads on this site" : "Allow ads on this site",
-                TEXT, () -> toggleBlocking(host)), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_pip, "Mini player", TEXT, this::miniPlayer),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_reader, "Reader mode", TEXT, this::readerMode),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_translate, "Translate page", TEXT, this::translatePage),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_plus, "Add this site to home", TEXT, this::addCurrentSite),
                 new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_search, "Search engine: " + engineName(), TEXT,
-                () -> sheet.post(this::showEngines)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_shield, allowed ? "Block ads on this site" : "Allow ads on this site",
+                TEXT, () -> toggleBlocking(host)), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_external, "Open in another browser", TEXT, this::openOutside),
                 new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_download, "Update app", TEXT, this::updateApp),
+        sheet.addView(sheetRow(R.drawable.ic_tools, "More tools", TEXT, () -> sheet.post(this::showTools)),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_settings, "Settings", TEXT, () -> sheet.post(this::showSettings)),
+                new LinearLayout.LayoutParams(-1, h));
+        openSheet();
+    }
+
+    private void showSettings() {
+        startSheet("Settings");
+        int h = dp(56);
+        sheet.addView(sheetRow(R.drawable.ic_search, "Search engine: " + engineName(), TEXT,
+                () -> sheet.post(this::showEngines)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_moon, reading.darkLabel(), TEXT, this::toggleDarkPages),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_speed, "Playback speed: " + Video.speedName(video.speed()), TEXT,
+                () -> sheet.post(this::showSpeeds)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_play, video.backgroundLabel(), TEXT, video::toggleBackground),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_lock, privacy.lockLabel(), TEXT, privacy::toggleLock),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_trash, privacy.wipeLabel(), TEXT, privacy::toggleWipe),
                 new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_download, "Update app", TEXT, this::updateApp),
+                new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_trash, "Clear my data", DANGER, () -> sheet.post(this::confirmClear)),
                 new LinearLayout.LayoutParams(-1, h));
         openSheet();
+    }
+
+    // ---------- more tools (history, find, share, copy, desktop site, text size) ----------
+
+    private void showTools() {
+        boolean page = !current.home && current.web.getUrl() != null;
+        startSheet("More tools");
+        int h = dp(56);
+        sheet.addView(sheetRow(R.drawable.ic_history, "History", TEXT, () -> sheet.post(this::showHistory)),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_find, "Find in page", TEXT, () -> {
+            if (page) tools.openFind(current.web); else toast("Open a site first");
+        }), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_share, "Share page", TEXT, () -> {
+            if (page) tools.share(current.web.getUrl(), current.web.getTitle()); else toast("Open a site first");
+        }), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_copy, "Copy link", TEXT, () -> {
+            if (page) tools.copy(current.web.getUrl()); else toast("Open a site first");
+        }), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_desktop, "Desktop site: " + (tools.isDesktop(current.web) ? "On" : "Off"),
+                TEXT, () -> tools.toggleDesktop(current.web)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_text, "Text size: " + tools.textZoom() + "%", TEXT,
+                () -> sheet.post(this::showTextSizes)), new LinearLayout.LayoutParams(-1, h));
+        openSheet();
+    }
+
+    private void showTextSizes() {
+        startSheet("Text size");
+        int now = tools.textZoom();
+        for (int size : Tools.TEXT_SIZES) {
+            boolean chosen = size == now;
+            sheet.addView(sheetRow(R.drawable.ic_text, size + "%" + (chosen ? "  \u2713" : ""), chosen ? MINT : TEXT,
+                    () -> tools.setTextZoom(size, allWebViews())), new LinearLayout.LayoutParams(-1, dp(56)));
+        }
+        openSheet();
+    }
+
+    private void showSpeeds() {
+        startSheet("Playback speed");
+        for (float s : Video.SPEEDS) {
+            boolean chosen = s == video.speed();
+            sheet.addView(sheetRow(R.drawable.ic_speed, Video.speedName(s) + (chosen ? "  \u2713" : ""),
+                    chosen ? MINT : TEXT, () -> video.setSpeed(s)), new LinearLayout.LayoutParams(-1, dp(56)));
+        }
+        openSheet();
+    }
+
+    private void showHistory() {
+        startSheet("History");
+        java.util.List<String[]> items = tools.history();
+        if (items.isEmpty()) {
+            TextView none = label("Pages you visit show up here.", 15, MUTED);
+            none.setPadding(dp(24), dp(8), dp(24), dp(16));
+            sheet.addView(none);
+            openSheet();
+            return;
+        }
+        sheet.addView(sheetRow(R.drawable.ic_trash, "Clear history", DANGER, () -> {
+            tools.clearHistory();
+            toast("History cleared");
+        }), new LinearLayout.LayoutParams(-1, dp(56)));
+        // The sheet scrolls; 100 rows keeps it quick to open.
+        for (int i = 0; i < items.size() && i < 100; i++) {
+            String[] item = items.get(i);
+            sheet.addView(historyRow(item[0], item[1]), new LinearLayout.LayoutParams(-1, dp(64)));
+        }
+        openSheet();
+    }
+
+    private View historyRow(String title, String url) {
+        LinearLayout row = row();
+        LinearLayout text = column();
+        String host = Uri.parse(url).getHost();
+        TextView name = label(TextUtils.isEmpty(title) ? (host != null ? host : url) : title, 16, TEXT);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        text.addView(name);
+        TextView link = label(url.replaceFirst("^https://(www\\.)?", ""), 13, MUTED);
+        link.setSingleLine(true);
+        link.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        text.addView(link);
+        row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setContentDescription(name.getText() + ", " + url);
+        row.setOnClickListener(v -> { closeSheet(); open(url); });
+        return row;
     }
 
     private void confirmClear() {
@@ -418,8 +565,8 @@ public class MainActivity extends Activity {
     @Override protected void onStop() {
         super.onStop();
         privacy.onStop();
-        if (!isInPip() && fullscreen != null) exitFullscreen();
-        if (current != null && !isInPip()) current.web.onPause();
+        if (!isInPip() && fullscreen != null && !video.keepingAlive()) exitFullscreen();
+        if (current != null && !isInPip() && !video.keepingAlive()) current.web.onPause();
     }
 
     private boolean isInPip() {
@@ -474,6 +621,7 @@ public class MainActivity extends Activity {
         current.web.clearCache(true);
         for (Tab t : new ArrayList<>(tabs)) { pages.removeView(t.web); t.web.destroy(); }
         tabs.clear();
+        tools.clearHistory();
         newTab();
         toast("Data cleared");
     }
@@ -513,8 +661,10 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
+        s.setTextZoom(tools.textZoom());
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         addYouTubeHelper(web);
+        reading.applyDark(web);
 
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -538,12 +688,13 @@ public class MainActivity extends Activity {
                 return new android.webkit.WebResourceResponse("text/plain", "utf-8",
                         new java.io.ByteArrayInputStream(new byte[0]));
             }
-            @Override public void onPageFinished(WebView view, String url) { hideAds(tab); }
+            @Override public void onPageFinished(WebView view, String url) { hideAds(tab); video.onPageFinished(view); }
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 tab.host = Uri.parse(url).getHost();
                 if (tab == current && !tab.home && !address.hasFocus()) address.setText(url);
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                if (!reload && !Reading.isPrivate(view)) tools.remember(url, view.getTitle());
                 if (tab != current || tab.home) return;
                 if (!address.hasFocus()) address.setText(url);
                 updateButtons();
@@ -576,6 +727,7 @@ public class MainActivity extends Activity {
                 return false;
             }
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+            @Override public void onReceivedTitle(WebView view, String title) { tools.retitle(view.getUrl(), title); }
             @Override public void onShowCustomView(View view, CustomViewCallback done) { enterFullscreen(view, done); }
             @Override public void onHideCustomView() { exitFullscreen(); }
         });
@@ -685,6 +837,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         if (sheetOpen) closeSheet();
+        else if (tools.findOpen()) tools.closeFind();
         else if (fullscreen != null) exitFullscreen();
         else if (!current.home) goBack();
         else if (tabs.size() > 1) closeTab(current);
@@ -694,17 +847,21 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         // In the mini player the activity is paused but the video must keep playing.
-        if (current != null && !isInPip()) current.web.onPause();
+        // A playing video keeps going in the background (the mini player handles its own case).
+        boolean keepPlaying = !isInPip() && video.onHidden();
+        if (current != null && !isInPip() && !keepPlaying) current.web.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
         if (current != null && !current.home) current.web.onResume();
+        video.onVisible();
         refreshSaved();
     }
 
     @Override protected void onDestroy() {
         if (isFinishing() && privacy != null && privacy.wipeOn()) Privacy.wipe(this, allWebViews());
+        if (video != null) video.release();
         for (Tab t : tabs) t.web.destroy();
         super.onDestroy();
     }
