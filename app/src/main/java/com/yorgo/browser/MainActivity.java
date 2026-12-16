@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
     private final ArrayList<Tab> tabs = new ArrayList<>();
     private Tab current;
     private Blocker blocker;
+    private Privacy privacy;
     private TextView blockedLabel;
     private final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
     private volatile java.util.Set<String> unblockedSites = new java.util.HashSet<>();
@@ -147,8 +148,10 @@ public class MainActivity extends Activity {
         });
 
         buildSheetLayer();
+        privacy = new Privacy(this, root);
         setContentView(root);
         newTab();
+        if (privacy.wipeOn()) Privacy.wipe(this, allWebViews()); // also covers an app swiped away from recents
     }
 
     // ---------- tabs ----------
@@ -260,6 +263,10 @@ public class MainActivity extends Activity {
         sheet.addView(sheetRow(R.drawable.ic_external, "Open in another browser", TEXT, this::openOutside),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_download, "Update app", TEXT, this::updateApp),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_lock, privacy.lockLabel(), TEXT, privacy::toggleLock),
+                new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_trash, privacy.wipeLabel(), TEXT, privacy::toggleWipe),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_trash, "Clear my data", DANGER, this::clearData),
                 new LinearLayout.LayoutParams(-1, h));
@@ -380,8 +387,25 @@ public class MainActivity extends Activity {
     }
 
     /** Closing the mini player with its X stops the video too. */
+    @Override protected void onStart() {
+        super.onStart();
+        privacy.onStart();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        privacy.onResult(request, result);
+    }
+
+    private ArrayList<WebView> allWebViews() {
+        ArrayList<WebView> list = new ArrayList<>();
+        for (Tab t : tabs) list.add(t.web);
+        return list;
+    }
+
     @Override protected void onStop() {
         super.onStop();
+        privacy.onStop();
         if (current != null && !isInPip()) current.web.onPause();
     }
 
@@ -629,6 +653,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (isFinishing() && privacy != null && privacy.wipeOn()) Privacy.wipe(this, allWebViews());
         for (Tab t : tabs) t.web.destroy();
         super.onDestroy();
     }
