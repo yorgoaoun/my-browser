@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     private Tab current;
     private Blocker blocker;
     private Privacy privacy;
+    private Video video;
     private TextView blockedLabel;
     private final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
     private volatile java.util.Set<String> unblockedSites = new java.util.HashSet<>();
@@ -149,6 +150,7 @@ public class MainActivity extends Activity {
         });
 
         buildSheetLayer();
+        video = new Video(this, () -> current == null || current.home ? null : current.web);
         privacy = new Privacy(this, root);
         setContentView(root);
         newTab();
@@ -259,6 +261,10 @@ public class MainActivity extends Activity {
                 TEXT, () -> toggleBlocking(host)), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_pip, "Mini player", TEXT, this::miniPlayer),
                 new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_speed, "Playback speed: " + Video.speedName(video.speed()), TEXT,
+                () -> sheet.post(this::showSpeeds)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(sheetRow(R.drawable.ic_play, video.backgroundLabel(), TEXT, video::toggleBackground),
+                new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_plus, "Add this site to home", TEXT, this::addCurrentSite),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_search, "Search engine: " + engineName(), TEXT,
@@ -273,6 +279,16 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_trash, "Clear my data", DANGER, () -> sheet.post(this::confirmClear)),
                 new LinearLayout.LayoutParams(-1, h));
+        openSheet();
+    }
+
+    private void showSpeeds() {
+        startSheet("Playback speed");
+        for (float s : Video.SPEEDS) {
+            boolean chosen = s == video.speed();
+            sheet.addView(sheetRow(R.drawable.ic_speed, Video.speedName(s) + (chosen ? "  \u2713" : ""),
+                    chosen ? MINT : TEXT, () -> video.setSpeed(s)), new LinearLayout.LayoutParams(-1, dp(56)));
+        }
         openSheet();
     }
 
@@ -418,8 +434,8 @@ public class MainActivity extends Activity {
     @Override protected void onStop() {
         super.onStop();
         privacy.onStop();
-        if (!isInPip() && fullscreen != null) exitFullscreen();
-        if (current != null && !isInPip()) current.web.onPause();
+        if (!isInPip() && fullscreen != null && !video.keepingAlive()) exitFullscreen();
+        if (current != null && !isInPip() && !video.keepingAlive()) current.web.onPause();
     }
 
     private boolean isInPip() {
@@ -538,7 +554,7 @@ public class MainActivity extends Activity {
                 return new android.webkit.WebResourceResponse("text/plain", "utf-8",
                         new java.io.ByteArrayInputStream(new byte[0]));
             }
-            @Override public void onPageFinished(WebView view, String url) { hideAds(tab); }
+            @Override public void onPageFinished(WebView view, String url) { hideAds(tab); video.onPageFinished(view); }
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 tab.host = Uri.parse(url).getHost();
                 if (tab == current && !tab.home && !address.hasFocus()) address.setText(url);
@@ -694,17 +710,21 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         // In the mini player the activity is paused but the video must keep playing.
-        if (current != null && !isInPip()) current.web.onPause();
+        // A playing video keeps going in the background (the mini player handles its own case).
+        boolean keepPlaying = !isInPip() && video.onHidden();
+        if (current != null && !isInPip() && !keepPlaying) current.web.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
         if (current != null && !current.home) current.web.onResume();
+        video.onVisible();
         refreshSaved();
     }
 
     @Override protected void onDestroy() {
         if (isFinishing() && privacy != null && privacy.wipeOn()) Privacy.wipe(this, allWebViews());
+        if (video != null) video.release();
         for (Tab t : tabs) t.web.destroy();
         super.onDestroy();
     }
