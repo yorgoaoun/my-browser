@@ -2,4 +2,5 @@
 build/
 *.apk
 *.keystore
+app/src/main/assets/
 local.properties
