@@ -1,7 +1,7 @@
 name: Test app
 on:
   push:
-    branches: [emulator-test]
+    branches: [emulator-test, emulator-test-b]
 permissions:
   contents: write
 jobs:
@@ -30,6 +30,9 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disable-animations: true
           script: timeout 1200 python3 test/smoke.py || true
       - name: Save screenshots
         if: always()
@@ -39,4 +42,4 @@ jobs:
           cp /tmp/shots/* .
           git add ./*.png results.txt
           git -c user.name=test -c user.email=test@users.noreply.github.com commit -qm "Test screenshots"
-          git push -f origin test-screens
+          git push -f origin HEAD:test-screens-${GITHUB_REF_NAME}
