@@ -41,10 +41,14 @@ public class MainActivity extends Activity {
     private static final String SEARCH = "https://duckduckgo.com/?q=";
 
     /** A tab with home == true shows the start screen instead of its page. */
-    private static class Tab { WebView web; boolean home = true; }
+    private static class Tab { WebView web; boolean home = true; volatile String host; }
 
     private final ArrayList<Tab> tabs = new ArrayList<>();
     private Tab current;
+    private Blocker blocker;
+    private TextView blockedLabel;
+    private final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile java.util.Set<String> unblockedSites = new java.util.HashSet<>();
     private FrameLayout root, pages;
     private LinearLayout ui;
     private View homeView, fullscreen;
@@ -55,6 +59,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        blocker = new Blocker(this);
+        blocker.start();
+        unblockedSites = new java.util.HashSet<>(getPreferences(MODE_PRIVATE)
+                .getStringSet("off", new java.util.HashSet<>()));
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         ui = column();
@@ -143,6 +151,7 @@ public class MainActivity extends Activity {
             if (visible) t.web.onResume(); else t.web.onPause();
         }
         homeView.setVisibility(current.home ? View.VISIBLE : View.GONE);
+        blockedLabel.setText(blocked.get() + " ads and trackers blocked since you opened the app");
         address.setText(current.home ? "" : current.web.getUrl());
         address.clearFocus();
         tabCount.setText(String.valueOf(tabs.size()));
@@ -171,12 +180,34 @@ public class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        String[] items = {"Reload", "Open in another browser", "Clear my data"};
+        String host = current.home ? null : current.host;
+        String toggle = host != null && unblockedSites.contains(host)
+                ? "Block ads on this site" : "Allow ads on this site";
+        String[] items = {"Reload", toggle, "Open in another browser", "Update app", "Clear my data"};
         new AlertDialog.Builder(this).setItems(items, (d, i) -> {
             if (i == 0 && !current.home) current.web.reload();
-            if (i == 1) openOutside();
-            if (i == 2) clearData();
+            if (i == 1) toggleBlocking(host);
+            if (i == 2) openOutside();
+            if (i == 3) updateApp();
+            if (i == 4) clearData();
         }).show();
+    }
+
+    private void toggleBlocking(String host) {
+        if (host == null) { toast("Open a site first"); return; }
+        java.util.Set<String> next = new java.util.HashSet<>(unblockedSites);
+        if (!next.remove(host)) next.add(host);
+        unblockedSites = next;
+        getPreferences(MODE_PRIVATE).edit().putStringSet("off", next).apply();
+        current.web.reload();
+    }
+
+    /** Downloads the newest version in the phone's browser; opening the file installs it. */
+    private void updateApp() {
+        Intent view = new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://github.com/yorgoaoun/my-browser/releases/latest/download/my-browser.apk"));
+        try { startActivity(view); }
+        catch (android.content.ActivityNotFoundException e) { toast("No other browser found"); }
     }
 
     private void openOutside() {
@@ -234,12 +265,28 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String scheme = request.getUrl().getScheme();
-                if ("https".equals(scheme)) return false;
+                if ("https".equals(scheme)) {
+                    String url = request.getUrl().toString(), clean = Blocker.clean(url);
+                    if (!request.isForMainFrame() || clean.equals(url) || !"GET".equals(request.getMethod())) return false;
+                    view.loadUrl(clean);
+                    return true;
+                }
                 if ("http".equals(scheme) && request.isForMainFrame())
                     view.loadUrl(toUrl(request.getUrl().toString()));
                 return true; // other schemes would launch apps: blocked
             }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(
+                    WebView view, WebResourceRequest request) {
+                String page = tab.host;
+                if (request.isForMainFrame() || (page != null && unblockedSites.contains(page))
+                        || !blocker.shouldBlock(request.getUrl(), page)) return null;
+                blocked.incrementAndGet();
+                return new android.webkit.WebResourceResponse("text/plain", "utf-8",
+                        new java.io.ByteArrayInputStream(new byte[0]));
+            }
+            @Override public void onPageFinished(WebView view, String url) { hideAds(tab); }
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                tab.host = Uri.parse(url).getHost();
                 if (tab == current && !tab.home && !address.hasFocus()) address.setText(url);
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
@@ -272,6 +319,14 @@ public class MainActivity extends Activity {
 
         web.setDownloadListener((url, agent, disposition, mime, length) -> toast("Downloads are not ready yet"));
         return web;
+    }
+
+    private void hideAds(Tab tab) {
+        String host = tab.host;
+        if (host == null || unblockedSites.contains(host)) return;
+        tab.web.evaluateJavascript(blocker.hideScript(host), null);
+        if (host.equals("youtube.com") || host.endsWith(".youtube.com"))
+            tab.web.evaluateJavascript(Blocker.YOUTUBE_SCRIPT, null);
     }
 
     // ---------- full-screen video ----------
@@ -351,7 +406,8 @@ public class MainActivity extends Activity {
         home.setClickable(true);
         home.setPadding(dp(20), dp(36), dp(20), 0);
         home.addView(label("My Browser", 34, TEXT));
-        home.addView(label("Pop-ups blocked. Ad blocking comes in the next step.", 14, MINT));
+        blockedLabel = label("", 14, MINT);
+        home.addView(blockedLabel);
 
         LinearLayout row = new LinearLayout(this);
         row.setPadding(0, dp(32), 0, 0);
