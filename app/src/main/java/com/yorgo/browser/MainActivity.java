@@ -96,6 +96,8 @@ public class MainActivity extends Activity {
     private ImageView homeIcon;
     private TextView tabCount;
     private View pillView, barView;
+    private Suggest suggest;          // address suggestions and the short site name
+    private PullRefresh pullRefresh;  // pull down at the top of a page to reload
     private LinearLayout savedRow;
     private TextView savedTitle;
 
@@ -132,7 +134,8 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(BG);
         ui = column();
         root.addView(ui, match());
-        pages = new FrameLayout(this);
+        pullRefresh = new PullRefresh(this, () -> current == null || current.home || fullscreen != null ? null : current.web);
+        pages = pullRefresh.container();
         ui.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         homeView = buildHome();
         pages.addView(homeView, match());
@@ -148,6 +151,7 @@ public class MainActivity extends Activity {
         findParams.setMargins(dp(16), dp(8), dp(16), 0);
         ui.addView(tools.findBar(), findParams);
         pillView = buildSearchPill();
+        ui.addView(suggest.view(), suggestParams());
         ui.addView(pillView, pillParams());
         barView = buildBar();
         ui.addView(barView, new LinearLayout.LayoutParams(-1, dp(56)));
@@ -207,7 +211,7 @@ public class MainActivity extends Activity {
         }
         homeView.setVisibility(current.home ? View.VISIBLE : View.GONE);
         blockedLabel.setText(NumberFormat.getIntegerInstance().format(blocked.get()));
-        address.setText(current.home ? "" : current.web.getUrl());
+        suggest.showUrl(current.home ? null : current.web.getUrl());
         address.clearFocus();
         tabCount.setText(String.valueOf(tabs.size()));
         tabsButton.setContentDescription("Tabs");
@@ -758,7 +762,7 @@ public class MainActivity extends Activity {
         current.home = false;
         current.web.loadUrl(url);
         show();
-        address.setText(url);
+        suggest.showUrl(url);
     }
 
     // Note: onReceivedSslError is deliberately not overridden, so bad certificates are always refused.
@@ -810,12 +814,12 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 if (url == null || !url.startsWith("http")) return; // the built-in error page
                 tab.host = Uri.parse(url).getHost();
-                if (tab == current && !tab.home && !address.hasFocus()) address.setText(url);
+                if (tab == current && !tab.home) suggest.showUrl(url);
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
                 if (!reload && !Reading.isPrivate(view)) tools.remember(url, view.getTitle());
                 if (tab != current || tab.home) return;
-                if (!address.hasFocus()) address.setText(url);
+                suggest.showUrl(url);
                 updateButtons();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
@@ -1013,6 +1017,7 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
+        if (suggest.onBack()) return;
         if (sheetOpen) sheetBack();
         else if (tools.findOpen()) tools.closeFind();
         else if (fullscreen != null) exitFullscreen();
@@ -1174,7 +1179,8 @@ public class MainActivity extends Activity {
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setBackground(round(FIELD, 26));
         pill.setPadding(dp(16), 0, dp(8), 0);
-        pill.addView(icon(R.drawable.ic_search, MINT), new LinearLayout.LayoutParams(dp(20), dp(20)));
+        ImageView pillIcon = icon(R.drawable.ic_search, MINT);
+        pill.addView(pillIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
 
         address = new EditText(this);
         address.setHint("Search or type a site");
@@ -1189,15 +1195,38 @@ public class MainActivity extends Activity {
         address.setPadding(dp(12), 0, dp(8), 0);
         address.setOnEditorActionListener((v, action, event) -> {
             String typed = v.getText().toString().trim();
+            suggest.hide();
             if (!typed.isEmpty()) open(toUrl(typed));
             return true;
         });
+        suggest = new Suggest(this, address, pillIcon, suggestHost());
         pill.addView(address, new LinearLayout.LayoutParams(0, -1, 1));
         pill.setOnClickListener(v -> {
             address.requestFocus();
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(address, 0);
         });
         return pill;
+    }
+
+    private LinearLayout.LayoutParams suggestParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(dp(16), dp(8), dp(16), 0);
+        return p;
+    }
+
+    /** What the address suggestions draw on: your sites, the shortcuts and history. */
+    private Suggest.Host suggestHost() {
+        return new Suggest.Host() {
+            @Override public void go(String text) { open(toUrl(text)); }
+            @Override public String searchPrefix() { return search; }
+            @Override public java.util.List<String[]> places() {
+                ArrayList<String[]> out = new ArrayList<>(savedSites());
+                for (String[] s : WATCH) out.add(new String[]{s[1], s[2]});
+                for (String[] s : BROWSE) out.add(new String[]{s[1], s[2]});
+                out.addAll(tools.history()); // private tabs are never saved to history
+                return out;
+            }
+        };
     }
 
     private LinearLayout.LayoutParams pillParams() {
