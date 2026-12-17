@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
     private Privacy privacy;
     private Reading reading;
     private Tools tools; // history, find in page, share, desktop site, text size
+    private Favicons favicons; // real website icons
     private Video video;
     private TextView blockedLabel;
     private final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
@@ -109,6 +110,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         WebView.setWebContentsDebuggingEnabled(false);
         blocker = new Blocker(this);
+        favicons = new Favicons(this);
         blocker.start();
         reading = new Reading(this);
         unblockedSites = new java.util.HashSet<>(getPreferences(MODE_PRIVATE)
@@ -268,6 +270,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(8), dp(8));
         dotParams.setMarginEnd(dp(14));
         row.addView(dot, dotParams);
+        if (!tab.home) row.addView(favicons.rowIcon(tab.host, dp(28), dp(20), dp(14), !Reading.isPrivate(tab.web)));
 
         TextView name = label(title, 16, TEXT);
         name.setSingleLine(true);
@@ -409,6 +412,7 @@ public class MainActivity extends Activity {
         LinearLayout row = row();
         LinearLayout text = column();
         String host = Uri.parse(url).getHost();
+        row.addView(favicons.rowIcon(host, dp(28), dp(20), dp(14), true));
         TextView name = label(TextUtils.isEmpty(title) ? (host != null ? host : url) : title, 16, TEXT);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
@@ -728,6 +732,9 @@ public class MainActivity extends Activity {
             }
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
             @Override public void onReceivedTitle(WebView view, String title) { tools.retitle(view.getUrl(), title); }
+            @Override public void onReceivedIcon(WebView view, Bitmap icon) {
+                if (!Reading.isPrivate(view) && view.getUrl() != null) favicons.remember(Uri.parse(view.getUrl()).getHost(), icon);
+            }
             @Override public void onShowCustomView(View view, CustomViewCallback done) { enterFullscreen(view, done); }
             @Override public void onHideCustomView() { exitFullscreen(); }
         });
@@ -948,6 +955,7 @@ public class MainActivity extends Activity {
             tile.setGravity(Gravity.CENTER);
             tile.setBackground(round(CARD, 18));
             tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if (!site[2].isEmpty()) favicons.into(tile, Uri.parse(site[2]).getHost(), dp(32), true);
             cell.addView(tile, new LinearLayout.LayoutParams(dp(60), dp(60)));
             TextView name = label(site[1], 12, MUTED);
             name.setSingleLine(true);
