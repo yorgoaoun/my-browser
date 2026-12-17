@@ -50,6 +50,10 @@ public class MainActivity extends Activity {
     private static final int BG = 0xFF0E1013, CARD = 0xFF181B20, FIELD = 0xFF20242A, PRESSED = 0xFF262B32;
     private static final int TEXT = 0xFFF2F4F5, MUTED = 0xFF9AA1AA, MINT = 0xFF5DE2B5, DANGER = 0xFFFF8A80;
     private static final int MAX_TABS = 8;
+    private static final int P_BG = 0xFF150F22, P_FIELD = 0xFF2A2140, P_ACCENT = 0xFFB69CFF; // private tabs look purple
+    private static final String PRIVATE_PROFILE = "private";
+    private boolean buildPrivate;   // set while a private tab's web view is being created
+    private TextView protectLabel;
     /** Search engines: name, then the address the search words are added to. */
     private static final String[][] ENGINES = {
             {"DuckDuckGo", "https://duckduckgo.com/?q="},
@@ -217,14 +221,36 @@ public class MainActivity extends Activity {
         if (!tabs.contains(tab)) return;
         tabs.remove(tab);
         pages.removeView(tab.web);
+        boolean wasPrivate = Reading.isPrivate(tab.web);
         Reading.forgetPrivate(tab.web);
         tab.web.destroy();
+        if (wasPrivate) dropPrivateProfile();
         for (Tab t : tabs) if (t.opener == tab) t.opener = null;
         if (tabs.isEmpty()) newTab();
         else {
             if (current == tab) current = tab.opener != null && tabs.contains(tab.opener) ? tab.opener : tabs.get(tabs.size() - 1);
             show();
         }
+    }
+
+    private boolean privateIsolated() {
+        return androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE);
+    }
+
+    /** When the last private tab closes, throw away everything the private profile stored (cookies, logins, cache). */
+    private void dropPrivateProfile() {
+        if (!privateIsolated()) return;
+        for (Tab t : tabs) if (t.web != null && Reading.isPrivate(t.web)) return;
+        try { androidx.webkit.ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE); } catch (Exception ignored) { }
+    }
+
+    private void applyTheme(boolean priv) {
+        root.setBackgroundColor(priv ? P_BG : BG);
+        progress.setProgressTintList(ColorStateList.valueOf(priv ? P_ACCENT : MINT));
+        if (pillView != null) pillView.setBackground(round(priv ? P_FIELD : FIELD, 26));
+        if (protectLabel != null) protectLabel.setText(priv ? "Private tab \u00B7 nothing is saved" : "Protection on");
+        if (protectLabel != null) protectLabel.setTextColor(priv ? P_ACCENT : MINT);
+        homeIcon.setImageTintList(ColorStateList.valueOf(current.home ? (priv ? P_ACCENT : MINT) : MUTED));
     }
 
     private void show() {
@@ -241,8 +267,8 @@ public class MainActivity extends Activity {
         address.clearFocus();
         tabCount.setText(String.valueOf(tabs.size()));
         tabsButton.setContentDescription("Tabs");
-        homeIcon.setImageTintList(ColorStateList.valueOf(current.home ? MINT : MUTED));
         progress.setVisibility(View.INVISIBLE);
+        applyTheme(Reading.isPrivate(current.web));
         updateButtons();
     }
 
@@ -258,10 +284,13 @@ public class MainActivity extends Activity {
 
     private void newPrivateTab() {
         int before = tabs.size();
-        newTab();
+        buildPrivate = true;
+        try { newTab(); } finally { buildPrivate = false; }
         if (tabs.size() == before) return; // tab limit reached
         Reading.markPrivate(current.web);
-        toast("Private tab: history isn't saved. Cookies are shared with other tabs");
+        show();
+        toast(privateIsolated() ? "Private tab: nothing is saved and it is kept apart from your other tabs"
+                                : "Private tab: history isn't saved. Cookies are shared with other tabs");
     }
 
     private void readerMode() {
@@ -731,9 +760,11 @@ public class MainActivity extends Activity {
 
     private void openInNewTab(String url, boolean privateTab) {
         int before = tabs.size();
-        newTab();
+        buildPrivate = privateTab;
+        try { newTab(); } finally { buildPrivate = false; }
         if (tabs.size() == before) return; // tab limit reached; newTab already said so
         if (privateTab) Reading.markPrivate(current.web);
+        show();
         open(url);
     }
 
@@ -828,7 +859,11 @@ public class MainActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     private WebView buildWebView(Tab tab) {
         WebView web = new WebView(this);
-        web.setBackgroundColor(BG);
+        if (buildPrivate && privateIsolated()) {
+            try { androidx.webkit.WebViewCompat.setProfile(web, PRIVATE_PROFILE); } catch (Exception ignored) { }
+        }
+        web.setBackgroundColor(buildPrivate ? P_BG : BG);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -839,6 +874,8 @@ public class MainActivity extends Activity {
         s.setSupportMultipleWindows(true);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setUseWideViewPort(true);
+        s.setOffscreenPreRaster(true); // draws just outside the screen first, so scrolling stays smooth
+        if (buildPrivate) { s.setCacheMode(WebSettings.LOAD_NO_CACHE); s.setSaveFormData(false); }
         s.setLoadWithOverviewMode(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
@@ -923,7 +960,8 @@ public class MainActivity extends Activity {
                 }
                 if (!gesture) { toast("Pop-up blocked"); return false; }
                 int before = tabs.size();
-                newTab();
+                buildPrivate = Reading.isPrivate(view);
+                try { newTab(); } finally { buildPrivate = false; }
                 if (tabs.size() == before) return false; // tab limit reached
                 Tab child = current;
                 child.opener = tab;
@@ -1149,6 +1187,7 @@ public class MainActivity extends Activity {
         status.setGravity(Gravity.CENTER_VERTICAL);
         status.addView(icon(R.drawable.ic_shield, MINT), new LinearLayout.LayoutParams(dp(18), dp(18)));
         TextView on = label("Protection on", 14, MINT);
+        protectLabel = on;
         on.setPadding(dp(8), 0, 0, 0);
         status.addView(on);
         home.addView(status);
