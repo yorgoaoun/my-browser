@@ -101,8 +101,16 @@ public class MainActivity extends Activity {
     private FrameLayout sheetLayer;
     private View scrim;
     private LinearLayout sheet;
-    private android.widget.ScrollView sheetScroll;
+    private Gestures.SheetScrollView sheetScroll;
     private boolean sheetOpen;
+    /** Parent sheets, so Back returns to them; the open sheet rebuilds itself with currentSheet. */
+    private final java.util.ArrayDeque<Runnable> sheetStack = new java.util.ArrayDeque<>();
+    private Runnable currentSheet;
+    private int sheetHeaderViews;
+    private View fullscreenClose;
+    private final Runnable hideFullscreenClose = () -> {
+        if (fullscreenClose != null) fullscreenClose.animate().alpha(0f).setDuration(250).start();
+    };
     private int bottomInset;
 
     @Override protected void onCreate(Bundle state) {
@@ -245,7 +253,7 @@ public class MainActivity extends Activity {
     }
 
     private void fillTabsSheet() {
-        startSheet("Tabs");
+        startSheet("Tabs", this::fillTabsSheet);
         for (Tab t : tabs) {
             String title = t.home ? "Home" : t.web.getTitle();
             if (TextUtils.isEmpty(title)) title = t.host != null ? t.host : "Loading";
@@ -286,6 +294,10 @@ public class MainActivity extends Activity {
         row.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         row.setOnClickListener(v -> { closeSheet(); current = tab; show(); });
+        Gestures.swipeToRemove(row, this::reducedMotion, () -> {
+            closeTab(tab);
+            if (sheetOpen) fillTabsSheet();
+        });
         return row;
     }
 
@@ -293,7 +305,7 @@ public class MainActivity extends Activity {
     private void showMenu() {
         String host = current.home ? null : current.host;
         boolean allowed = host != null && unblockedSites.contains(host);
-        startSheet(null);
+        startSheet(null, this::showMenu);
         int h = dp(56);
         sheet.addView(sheetRow(R.drawable.ic_reload, "Reload", TEXT,
                 () -> { if (!current.home) current.web.reload(); }), new LinearLayout.LayoutParams(-1, h));
@@ -309,22 +321,22 @@ public class MainActivity extends Activity {
                 TEXT, () -> toggleBlocking(host)), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_external, "Open in another browser", TEXT, this::openOutside),
                 new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_tools, "More tools", TEXT, () -> sheet.post(this::showTools)),
+        sheet.addView(navRow(R.drawable.ic_tools, "More tools", TEXT, this::showTools),
                 new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_settings, "Settings", TEXT, () -> sheet.post(this::showSettings)),
+        sheet.addView(navRow(R.drawable.ic_settings, "Settings", TEXT, this::showSettings),
                 new LinearLayout.LayoutParams(-1, h));
         openSheet();
     }
 
     private void showSettings() {
-        startSheet("Settings");
+        startSheet("Settings", this::showSettings);
         int h = dp(56);
-        sheet.addView(sheetRow(R.drawable.ic_search, "Search engine: " + engineName(), TEXT,
-                () -> sheet.post(this::showEngines)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(navRow(R.drawable.ic_search, "Search engine: " + engineName(), TEXT,
+                this::showEngines), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_moon, reading.darkLabel(), TEXT, this::toggleDarkPages),
                 new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_speed, "Playback speed: " + Video.speedName(video.speed()), TEXT,
-                () -> sheet.post(this::showSpeeds)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(navRow(R.drawable.ic_speed, "Playback speed: " + Video.speedName(video.speed()), TEXT,
+                this::showSpeeds), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_play, video.backgroundLabel(), TEXT, video::toggleBackground),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_lock, privacy.lockLabel(), TEXT, privacy::toggleLock),
@@ -333,7 +345,7 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_download, "Update app", TEXT, this::updateApp),
                 new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_trash, "Clear my data", DANGER, () -> sheet.post(this::confirmClear)),
+        sheet.addView(navRow(R.drawable.ic_trash, "Clear my data", DANGER, this::confirmClear),
                 new LinearLayout.LayoutParams(-1, h));
         openSheet();
     }
@@ -342,9 +354,9 @@ public class MainActivity extends Activity {
 
     private void showTools() {
         boolean page = !current.home && current.web.getUrl() != null;
-        startSheet("More tools");
+        startSheet("More tools", this::showTools);
         int h = dp(56);
-        sheet.addView(sheetRow(R.drawable.ic_history, "History", TEXT, () -> sheet.post(this::showHistory)),
+        sheet.addView(navRow(R.drawable.ic_history, "History", TEXT, this::showHistory),
                 new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_find, "Find in page", TEXT, () -> {
             if (page) tools.openFind(current.web); else toast("Open a site first");
@@ -357,13 +369,13 @@ public class MainActivity extends Activity {
         }), new LinearLayout.LayoutParams(-1, h));
         sheet.addView(sheetRow(R.drawable.ic_desktop, "Desktop site: " + (tools.isDesktop(current.web) ? "On" : "Off"),
                 TEXT, () -> tools.toggleDesktop(current.web)), new LinearLayout.LayoutParams(-1, h));
-        sheet.addView(sheetRow(R.drawable.ic_text, "Text size: " + tools.textZoom() + "%", TEXT,
-                () -> sheet.post(this::showTextSizes)), new LinearLayout.LayoutParams(-1, h));
+        sheet.addView(navRow(R.drawable.ic_text, "Text size: " + tools.textZoom() + "%", TEXT,
+                this::showTextSizes), new LinearLayout.LayoutParams(-1, h));
         openSheet();
     }
 
     private void showTextSizes() {
-        startSheet("Text size");
+        startSheet("Text size", this::showTextSizes);
         int now = tools.textZoom();
         for (int size : Tools.TEXT_SIZES) {
             boolean chosen = size == now;
@@ -374,7 +386,7 @@ public class MainActivity extends Activity {
     }
 
     private void showSpeeds() {
-        startSheet("Playback speed");
+        startSheet("Playback speed", this::showSpeeds);
         for (float s : Video.SPEEDS) {
             boolean chosen = s == video.speed();
             sheet.addView(sheetRow(R.drawable.ic_speed, Video.speedName(s) + (chosen ? "  \u2713" : ""),
@@ -384,7 +396,7 @@ public class MainActivity extends Activity {
     }
 
     private void showHistory() {
-        startSheet("History");
+        startSheet("History", this::showHistory);
         java.util.List<String[]> items = tools.history();
         if (items.isEmpty()) {
             TextView none = label("Pages you visit show up here.", 15, MUTED);
@@ -424,11 +436,12 @@ public class MainActivity extends Activity {
     }
 
     private void confirmClear() {
-        startSheet("Clear cookies, site data and all tabs?");
+        startSheet("Clear cookies, site data and all tabs?", this::confirmClear);
         sheet.addView(sheetRow(R.drawable.ic_trash, "Clear everything", DANGER, this::clearData),
                 new LinearLayout.LayoutParams(-1, dp(56)));
-        sheet.addView(sheetRow(R.drawable.ic_close, "Cancel", TEXT, () -> { }),
-                new LinearLayout.LayoutParams(-1, dp(56)));
+        View cancel = sheetRow(R.drawable.ic_close, "Cancel", TEXT, () -> { });
+        cancel.setOnClickListener(v -> sheetBack());
+        sheet.addView(cancel, new LinearLayout.LayoutParams(-1, dp(56)));
         openSheet();
     }
 
@@ -447,7 +460,7 @@ public class MainActivity extends Activity {
     }
 
     private void showEngines() {
-        startSheet("Search engine");
+        startSheet("Search engine", this::showEngines);
         for (String[] e : ENGINES) {
             boolean chosen = e[1].equals(search);
             sheet.addView(sheetRow(R.drawable.ic_search, e[0] + (chosen ? "  \u2713" : ""), chosen ? MINT : TEXT, () -> {
@@ -783,6 +796,7 @@ public class MainActivity extends Activity {
         view.setBackgroundColor(Color.BLACK);
         view.setKeepScreenOn(true);
         root.addView(view, match());
+        addFullscreenClose();
         ui.setVisibility(View.GONE);
         systemBars(false);
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -790,12 +804,48 @@ public class MainActivity extends Activity {
 
     private void exitFullscreen() {
         if (fullscreen == null) return;
+        root.removeCallbacks(hideFullscreenClose);
+        if (fullscreenClose != null) { root.removeView(fullscreenClose); fullscreenClose = null; }
         root.removeView(fullscreen);
         fullscreen = null;
         ui.setVisibility(View.VISIBLE);
         systemBars(true);
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         fullscreenDone.onCustomViewHidden();
+    }
+
+    /** A close button over full-screen video; it fades after 3 seconds and comes back on a tap. */
+    private void addFullscreenClose() {
+        ImageView close = icon(R.drawable.ic_close, TEXT);
+        close.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        close.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        close.setPadding(dp(12), dp(12), dp(12), dp(12));
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(0x80000000);
+        close.setBackground(circle);
+        close.setContentDescription("Exit full screen");
+        close.setOnClickListener(v -> exitFullscreen());
+        pressable(close, 0.9f);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.START);
+        lp.setMargins(dp(16), dp(16), 0, 0);
+        root.addView(close, lp);
+        fullscreenClose = close;
+        showFullscreenClose();
+    }
+
+    private void showFullscreenClose() {
+        if (fullscreenClose == null) return;
+        root.removeCallbacks(hideFullscreenClose);
+        fullscreenClose.animate().cancel();
+        fullscreenClose.animate().alpha(1f).setDuration(150).start();
+        root.postDelayed(hideFullscreenClose, 3000);
+    }
+
+    /** Any touch on full-screen video brings the close button back; the video still gets the touch. */
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (fullscreen != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) showFullscreenClose();
+        return super.dispatchTouchEvent(ev);
     }
 
     @SuppressWarnings("deprecation")
@@ -830,13 +880,19 @@ public class MainActivity extends Activity {
 
     private void goBack() {
         if (current.home) return;
-        if (current.web.canGoBack()) current.web.goBack();
-        else { current.home = true; show(); }
+        Tab tab = current;
+        // Back from reader mode shows the normal page instead of leaving it.
+        tab.web.evaluateJavascript("!!document.getElementById('mb-reader')", inReader -> {
+            if (tab != current || tab.home) return;
+            if ("true".equals(inReader)) tab.web.reload();
+            else if (tab.web.canGoBack()) tab.web.goBack();
+            else { tab.home = true; show(); }
+        });
     }
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (sheetOpen) closeSheet();
+        if (sheetOpen) sheetBack();
         else if (tools.findOpen()) tools.closeFind();
         else if (fullscreen != null) exitFullscreen();
         else if (!current.home) goBack();
@@ -1028,7 +1084,7 @@ public class MainActivity extends Activity {
     }
 
     private View buildBar() {
-        LinearLayout bar = new LinearLayout(this);
+        LinearLayout bar = new Gestures.SwipeBar(this, this::switchTab);
         back = barButton(bar, R.drawable.ic_back, "Back", v -> goBack());
         forward = barButton(bar, R.drawable.ic_forward, "Forward", v -> {
             if (current.home && current.web.getUrl() != null) { current.home = false; show(); }
@@ -1045,6 +1101,20 @@ public class MainActivity extends Activity {
         tabsButton = tabsCell;
         barButton(bar, R.drawable.ic_menu, "Menu", v -> showMenu());
         return bar;
+    }
+
+    /** Swipe the bottom bar: left for the next tab, right for the previous one. */
+    private void switchTab(int direction) {
+        if (sheetOpen || fullscreen != null) return;
+        int i = tabs.indexOf(current) + direction;
+        if (i < 0 || i >= tabs.size()) return;
+        current = tabs.get(i);
+        show();
+        if (reducedMotion()) return;
+        pages.setTranslationX(direction * dp(48));
+        pages.setAlpha(0.6f);
+        pages.animate().translationX(0).alpha(1f).setDuration(220)
+                .setInterpolator(new DecelerateInterpolator(2f)).withLayer().start();
     }
 
     /** A 48dp-plus touch target holding a 24dp icon. */
@@ -1076,7 +1146,17 @@ public class MainActivity extends Activity {
         bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         sheet.setClickable(true);
         // The sheet scrolls when it holds more rows than fit on the screen.
-        sheetScroll = new android.widget.ScrollView(this);
+        sheetScroll = new Gestures.SheetScrollView(this, scrim, this::sheetHeaderBottom, this::reducedMotion,
+                new Gestures.SheetListener() {
+                    @Override public boolean isOpen() { return sheetOpen; }
+                    @Override public void onDragDismiss() {
+                        sheetOpen = false;
+                        sheetStack.clear();
+                    }
+                    @Override public void onDragDismissEnd() {
+                        if (!sheetOpen) sheetLayer.setVisibility(View.GONE);
+                    }
+                });
         sheetScroll.setBackground(bg);
         sheetScroll.setClipToOutline(true);
         sheetScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -1086,22 +1166,72 @@ public class MainActivity extends Activity {
         root.addView(sheetLayer, match());
     }
 
-    /** Clears the sheet and adds its grabber and optional title. */
-    private void startSheet(String title) {
+    /**
+     * Clears the sheet and adds its grabber and optional title. A sheet opened from another
+     * one gets a back arrow that returns to its parent.
+     */
+    private void startSheet(String title, Runnable self) {
+        if (!sheetOpen) sheetStack.clear();
+        currentSheet = self;
         sheet.removeAllViews();
         View grabber = new View(this);
         grabber.setBackground(round(0xFF646A73, 3));
         LinearLayout.LayoutParams g = new LinearLayout.LayoutParams(dp(36), dp(5));
         g.gravity = Gravity.CENTER_HORIZONTAL;
-        g.setMargins(0, dp(10), 0, dp(title == null ? 10 : 6));
+        boolean back = !sheetStack.isEmpty();
+        g.setMargins(0, dp(10), 0, dp(title == null && !back ? 10 : 2));
         sheet.addView(grabber, g);
-        if (title != null) {
-            TextView t = label(title, 17, TEXT);
-            t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            t.setPadding(dp(24), dp(8), dp(24), dp(8));
-            sheet.addView(t);
+        sheetHeaderViews = 1;
+        if (title != null || back) {
+            LinearLayout header = new LinearLayout(this);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setMinimumHeight(dp(48));
+            header.setPadding(back ? dp(8) : dp(24), 0, dp(24), 0);
+            if (back) {
+                ImageView arrow = icon(R.drawable.ic_back, MUTED);
+                arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                arrow.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                arrow.setPadding(dp(12), dp(12), dp(12), dp(12));
+                arrow.setContentDescription("Back");
+                arrow.setOnClickListener(v -> sheetBack());
+                pressable(arrow, 0.9f);
+                header.addView(arrow, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            }
+            if (title != null) {
+                TextView t = label(title, 17, TEXT);
+                t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                t.setPadding(back ? dp(4) : 0, dp(8), 0, dp(8));
+                header.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            }
+            sheet.addView(header, new LinearLayout.LayoutParams(-1, -2));
+            sheetHeaderViews = 2;
         }
         sheet.setPadding(0, 0, 0, bottomInset + dp(12));
+    }
+
+    /** Bottom of the grabber and title: dragging there always moves the sheet. */
+    private int sheetHeaderBottom() {
+        int n = Math.min(sheetHeaderViews, sheet.getChildCount());
+        return n == 0 ? 0 : sheet.getChildAt(n - 1).getBottom() + dp(8);
+    }
+
+    /** Opens another sheet in place of this one; Back returns here. */
+    private void openNested(Runnable builder) {
+        if (sheetOpen && currentSheet != null) sheetStack.push(currentSheet);
+        builder.run();
+    }
+
+    /** Back inside sheets: to the parent sheet, or closed at the top level. */
+    private void sheetBack() {
+        if (sheetStack.isEmpty()) { closeSheet(); return; }
+        sheetStack.pop().run();
+    }
+
+    /** A row that opens a sheet one level deeper. */
+    private View navRow(int drawable, String text, int color, Runnable builder) {
+        View row = sheetRow(drawable, text, color, () -> { });
+        row.setOnClickListener(v -> openNested(builder));
+        return row;
     }
 
     private View sheetRow(int drawable, String text, int color, Runnable action) {
@@ -1127,19 +1257,25 @@ public class MainActivity extends Activity {
     }
 
     private void openSheet() {
-        if (sheetOpen) return;
+        if (sheetOpen) {
+            // Moving between sheets: swap the content where it is, no slide out and back in.
+            if (sheetScroll.isDragging()) return;
+            fitSheet();
+            if (!reducedMotion()) {
+                sheet.setAlpha(0f);
+                sheet.animate().alpha(1f).setDuration(150).start();
+            }
+            return;
+        }
         sheetOpen = true;
         hideKeyboard();
+        sheetScroll.stopSpring();
         sheetScroll.animate().cancel();
         scrim.animate().cancel();
+        sheet.animate().cancel();
+        sheet.setAlpha(1f);
         sheetLayer.setVisibility(View.VISIBLE);
-        sheetScroll.scrollTo(0, 0);
-        // Never taller than 85% of the screen; the rest scrolls.
-        sheet.measure(View.MeasureSpec.makeMeasureSpec(root.getWidth(), View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int cap = Math.round(root.getHeight() * 0.85f);
-        sheetScroll.getLayoutParams().height = sheet.getMeasuredHeight() > cap ? cap : ViewGroup.LayoutParams.WRAP_CONTENT;
-        sheetScroll.requestLayout();
+        fitSheet();
         if (reducedMotion()) {
             sheetScroll.setTranslationY(0);
             scrim.setAlpha(1f);
@@ -1157,10 +1293,22 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Never taller than 85% of the screen; the rest scrolls. */
+    private void fitSheet() {
+        sheetScroll.scrollTo(0, 0);
+        sheet.measure(View.MeasureSpec.makeMeasureSpec(root.getWidth(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int cap = Math.round(root.getHeight() * 0.85f);
+        sheetScroll.getLayoutParams().height = sheet.getMeasuredHeight() > cap ? cap : ViewGroup.LayoutParams.WRAP_CONTENT;
+        sheetScroll.requestLayout();
+    }
+
     /** Leaves the way it came in: back down to the bottom edge. */
     private void closeSheet() {
         if (!sheetOpen) return;
         sheetOpen = false;
+        sheetStack.clear();
+        sheetScroll.stopSpring();
         if (reducedMotion()) { hideSheetNow(); return; }
         sheetScroll.animate().translationY(sheetScroll.getHeight()).setDuration(200)
                 .setInterpolator(new AccelerateInterpolator(1.5f))
@@ -1170,6 +1318,8 @@ public class MainActivity extends Activity {
 
     private void hideSheetNow() {
         sheetOpen = false;
+        sheetStack.clear();
+        sheetScroll.stopSpring();
         sheetScroll.animate().cancel();
         scrim.animate().cancel();
         sheetLayer.setVisibility(View.GONE);
