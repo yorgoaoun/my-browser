@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private Blocker blocker;
     private Privacy privacy;
     private Reading reading;
+    private final Links links = new Links(); // links from other apps, long-press menu, file uploads
     private Tools tools; // history, find in page, share, desktop site, text size
     private Favicons favicons; // real website icons
     private Video video;
@@ -164,6 +165,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         newTab();
         if (privacy.wipeOn()) Privacy.wipe(this, allWebViews()); // also covers an app swiped away from recents
+        openFromIntent(getIntent());
     }
 
     // ---------- tabs ----------
@@ -557,6 +559,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (links.onResult(request, result, data)) return;
         privacy.onResult(request, result);
     }
 
@@ -630,6 +633,104 @@ public class MainActivity extends Activity {
         toast("Data cleared");
     }
 
+    // ---------- links from other apps and the long-press menu ----------
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openFromIntent(intent);
+    }
+
+    /** Opens a link or search shared from another app; reuses an empty home tab. */
+    private void openFromIntent(Intent intent) {
+        String target = Links.fromIntent(intent);
+        if (target == null) return;
+        setIntent(new Intent(Intent.ACTION_MAIN)); // don't open it again after a restart
+        if (fullscreen != null) exitFullscreen();
+        if (sheetOpen) hideSheetNow();
+        String url = toUrl(target);
+        if (current.home && current.web.getUrl() == null) open(url);
+        else openInNewTab(url, false);
+    }
+
+    private void openInNewTab(String url, boolean privateTab) {
+        int before = tabs.size();
+        newTab();
+        if (tabs.size() == before) return; // tab limit reached; newTab already said so
+        if (privateTab) Reading.markPrivate(current.web);
+        open(url);
+    }
+
+    /** Receives the link and image address of a linked image, which arrive asynchronously. */
+    private final android.os.Handler linkHandler = new android.os.Handler(android.os.Looper.getMainLooper(), msg -> {
+        showLinkSheet(msg.getData().getString("url"), msg.getData().getString("src"));
+        return true;
+    });
+
+    private boolean onLongPress(WebView web) {
+        WebView.HitTestResult hit = web.getHitTestResult();
+        String extra = hit.getExtra();
+        switch (hit.getType()) {
+            case WebView.HitTestResult.SRC_ANCHOR_TYPE:
+                if (!Links.isHttps(extra)) return false;
+                showLinkSheet(extra, null);
+                return true;
+            case WebView.HitTestResult.IMAGE_TYPE:
+                if (!Links.isHttps(extra)) return false;
+                showLinkSheet(null, extra);
+                return true;
+            case WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE:
+                Message m = linkHandler.obtainMessage();
+                web.requestFocusNodeHref(m);
+                return true;
+            default:
+                return false; // text: keep the normal selection
+        }
+    }
+
+    private void showLinkSheet(String link, String image) {
+        if (!Links.isHttps(link)) link = null;
+        if (!Links.isHttps(image)) image = null;
+        if (link == null && image == null) return;
+        final String url = link, src = image;
+        String host = Uri.parse(url != null ? url : src).getHost();
+        startSheet(url != null ? host : "Image");
+        int h = dp(56);
+        if (url != null) {
+            sheet.addView(sheetRow(R.drawable.ic_plus, "Open in new tab", TEXT, () -> openInNewTab(url, false)),
+                    new LinearLayout.LayoutParams(-1, h));
+            sheet.addView(sheetRow(R.drawable.ic_private, "Open in private tab", TEXT, () -> openInNewTab(url, true)),
+                    new LinearLayout.LayoutParams(-1, h));
+            sheet.addView(sheetRow(R.drawable.ic_copy, "Copy link", TEXT, () -> copyText(url, "Link copied")),
+                    new LinearLayout.LayoutParams(-1, h));
+            sheet.addView(sheetRow(R.drawable.ic_share, "Share link", TEXT, () -> shareText(url)),
+                    new LinearLayout.LayoutParams(-1, h));
+        }
+        if (src != null) {
+            sheet.addView(sheetRow(R.drawable.ic_external, "Open image", TEXT, () -> open(src)),
+                    new LinearLayout.LayoutParams(-1, h));
+            sheet.addView(sheetRow(R.drawable.ic_download, "Download image", TEXT,
+                    () -> download(src, current.web.getSettings().getUserAgentString(), null, null)),
+                    new LinearLayout.LayoutParams(-1, h));
+        }
+        openSheet();
+    }
+
+    private void copyText(String text, String done) {
+        android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clip == null) return;
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("link", text));
+        if (android.os.Build.VERSION.SDK_INT < 33) toast(done); // Android 13+ shows its own notice
+    }
+
+    private void shareText(String text) {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT, text);
+        try { startActivity(Intent.createChooser(send, "Share link")); }
+        catch (android.content.ActivityNotFoundException e) { toast("No app to share with"); }
+    }
+
     // ---------- loading ----------
 
     /** Turns typed text into a secure address, or a search. */
@@ -694,6 +795,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) { hideAds(tab); video.onPageFinished(view); }
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                if (url == null || !url.startsWith("http")) return; // the built-in error page
                 tab.host = Uri.parse(url).getHost();
                 if (tab == current && !tab.home && !address.hasFocus()) address.setText(url);
             }
@@ -702,6 +804,12 @@ public class MainActivity extends Activity {
                 if (tab != current || tab.home) return;
                 if (!address.hasFocus()) address.setText(url);
                 updateButtons();
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                                                  android.webkit.WebResourceError error) {
+                if (!request.isForMainFrame() || !Links.isNetworkFailure(error.getErrorCode())) return;
+                String failed = request.getUrl().toString();
+                view.loadDataWithBaseURL(null, Links.errorPage(failed), "text/html", "utf-8", failed);
             }
             // A crashed page must not take the whole app down: close just that tab.
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -731,6 +839,11 @@ public class MainActivity extends Activity {
                 return false;
             }
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+            @Override public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                links.chooseFiles(MainActivity.this, callback, params);
+                return true;
+            }
             @Override public void onReceivedTitle(WebView view, String title) { tools.retitle(view.getUrl(), title); }
             @Override public void onReceivedIcon(WebView view, Bitmap icon) {
                 if (!Reading.isPrivate(view) && view.getUrl() != null) favicons.remember(Uri.parse(view.getUrl()).getHost(), icon);
@@ -740,6 +853,7 @@ public class MainActivity extends Activity {
         });
 
         web.setDownloadListener((url, agent, disposition, mime, length) -> download(url, agent, disposition, mime));
+        web.setOnLongClickListener(v -> onLongPress((WebView) v));
         return web;
     }
 
@@ -869,6 +983,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         if (isFinishing() && privacy != null && privacy.wipeOn()) Privacy.wipe(this, allWebViews());
         if (video != null) video.release();
+        links.cancelFiles();
         for (Tab t : tabs) t.web.destroy();
         super.onDestroy();
     }
