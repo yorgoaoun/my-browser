@@ -181,6 +181,7 @@ final class Privacy {
         cookies.flush();
         WebStorage.getInstance().deleteAllData();
         Tools.clearHistory(context);
+        SiteFixes.clearSavedTabs(context);
         WebViewDatabase db = WebViewDatabase.getInstance(context);
         db.clearFormData();
         db.clearHttpAuthUsernamePassword();

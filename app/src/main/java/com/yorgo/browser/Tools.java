@@ -241,7 +241,8 @@ final class Tools {
     void toggleDesktop(WebView web) {
         WebSettings s = web.getSettings();
         if (desktop.remove(web)) {
-            s.setUserAgentString(null); // back to the phone's own browser identity
+            // back to the phone's own browser identity, without the in-app markers
+            s.setUserAgentString(SiteFixes.cleanAgent(WebSettings.getDefaultUserAgent(activity)));
         } else {
             desktop.add(web);
             s.setUserAgentString(DESKTOP_AGENT);

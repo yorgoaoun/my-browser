@@ -72,10 +72,14 @@ public class MainActivity extends Activity {
             {"R", "Reddit", "https://www.reddit.com"}};
 
     /** A tab with home == true shows the start screen instead of its page. */
-    private static class Tab { WebView web; boolean home = true; volatile String host; }
+    private static class Tab {
+        WebView web; boolean home = true; volatile String host;
+        Tab opener; // set when a page opened this tab itself, like a sign-in window
+    }
 
     private final ArrayList<Tab> tabs = new ArrayList<>();
     private Tab current;
+    private SiteFixes.UndoBar undoBar;
     private Blocker blocker;
     private Privacy privacy;
     private Reading reading;
@@ -139,6 +143,10 @@ public class MainActivity extends Activity {
         ui.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         homeView = buildHome();
         pages.addView(homeView, match());
+        undoBar = new SiteFixes.UndoBar(this);
+        FrameLayout.LayoutParams undoParams = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        undoParams.bottomMargin = dp(12);
+        pages.addView(undoBar.view, undoParams);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(ColorStateList.valueOf(MINT));
@@ -177,6 +185,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         newTab();
         if (privacy.wipeOn()) Privacy.wipe(this, allWebViews()); // also covers an app swiped away from recents
+        else restoreTabs();
         openFromIntent(getIntent());
     }
 
@@ -192,13 +201,30 @@ public class MainActivity extends Activity {
         show();
     }
 
+    /** Closes a tab the person chose to close, and offers to bring it back. */
     private void closeTab(Tab tab) {
+        String url = tab.home ? null : tab.web.getUrl();
+        boolean undoable = url != null && url.startsWith("https://") && !Reading.isPrivate(tab.web);
+        closeTabQuietly(tab);
+        if (undoable && undoBar != null) undoBar.show("Tab closed", () -> {
+            int before = tabs.size();
+            newTab();
+            if (tabs.size() > before) open(url);
+        });
+    }
+
+    private void closeTabQuietly(Tab tab) {
+        if (!tabs.contains(tab)) return;
         tabs.remove(tab);
         pages.removeView(tab.web);
         Reading.forgetPrivate(tab.web);
         tab.web.destroy();
+        for (Tab t : tabs) if (t.opener == tab) t.opener = null;
         if (tabs.isEmpty()) newTab();
-        else { if (current == tab) current = tabs.get(tabs.size() - 1); show(); }
+        else {
+            if (current == tab) current = tab.opener != null && tabs.contains(tab.opener) ? tab.opener : tabs.get(tabs.size() - 1);
+            show();
+        }
     }
 
     private void show() {
@@ -586,8 +612,36 @@ public class MainActivity extends Activity {
         return list;
     }
 
+    /** Reopens the tabs from last time (only when "Wipe when closed" is off). */
+    private void restoreTabs() {
+        ArrayList<String> urls = SiteFixes.savedTabs(this);
+        if (urls.isEmpty()) return;
+        int pick = SiteFixes.savedCurrent(this);
+        for (int i = 0; i < urls.size(); i++) {
+            if (i > 0) newTab();
+            current.home = false;
+            current.web.loadUrl(urls.get(i));
+        }
+        current = tabs.get(Math.max(0, Math.min(pick, tabs.size() - 1)));
+        show();
+    }
+
+    private void saveTabs() {
+        if (privacy.wipeOn()) { SiteFixes.clearSavedTabs(this); return; }
+        ArrayList<String> urls = new ArrayList<>();
+        int pick = 0;
+        for (Tab t : tabs) {
+            String u = t.home ? null : t.web.getUrl();
+            if (u == null || !u.startsWith("https://") || Reading.isPrivate(t.web)) continue;
+            if (t == current) pick = urls.size();
+            urls.add(u);
+        }
+        SiteFixes.saveTabs(this, urls, pick);
+    }
+
     @Override protected void onStop() {
         super.onStop();
+        saveTabs();
         privacy.onStop();
         if (!isInPip() && fullscreen != null && !video.keepingAlive()) exitFullscreen();
         if (current != null && !isInPip() && !video.keepingAlive()) current.web.onPause();
@@ -600,13 +654,9 @@ public class MainActivity extends Activity {
     // ---------- downloads ----------
 
     private void download(String url, String agent, String disposition, String mime) {
+        if (!storageReady()) return;
+        if (SiteFixes.saveDataUrl(this, url, disposition, mime)) return; // files built inside the page
         if (url == null || !url.startsWith("https://")) { toast("Only secure downloads are allowed"); return; }
-        if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
-            toast("Allow storage, then tap the download again");
-            return;
-        }
         String name = android.webkit.URLUtil.guessFileName(url, disposition, mime);
         try {
             android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url));
@@ -622,6 +672,15 @@ public class MainActivity extends Activity {
         } catch (RuntimeException e) {
             toast("This download couldn't start");
         }
+    }
+
+    /** Android 8 and 9 need the storage permission to save to Downloads. */
+    private boolean storageReady() {
+        if (android.os.Build.VERSION.SDK_INT >= 29 || checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
+        requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
+        toast("Allow storage, then tap the download again");
+        return false;
     }
 
     /** Downloads the newest version in the phone's browser; opening the file installs it. */
@@ -785,6 +844,8 @@ public class MainActivity extends Activity {
         s.setDisplayZoomControls(false);
         s.setTextZoom(tools.textZoom());
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        // Without the in-app markers, sign-in pages and video sites treat this like a normal browser.
+        s.setUserAgentString(SiteFixes.cleanAgent(s.getUserAgentString()));
         addYouTubeHelper(web);
         reading.applyDark(web);
 
@@ -814,6 +875,8 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 if (url == null || !url.startsWith("http")) return; // the built-in error page
                 tab.host = Uri.parse(url).getHost();
+                // Third-party cookies only where ads are allowed (comment boxes, players that need a sign-in).
+                CookieManager.getInstance().setAcceptThirdPartyCookies(view, tab.host != null && unblockedSites.contains(tab.host));
                 if (tab == current && !tab.home) suggest.showUrl(url);
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
@@ -828,11 +891,15 @@ public class MainActivity extends Activity {
                 String failed = request.getUrl().toString();
                 view.loadDataWithBaseURL(null, Links.errorPage(failed), "text/html", "utf-8", failed);
             }
+            @Override public void onReceivedHttpAuthRequest(WebView view, android.webkit.HttpAuthHandler handler,
+                                                            String host, String realm) {
+                SiteFixes.askHttpAuth(MainActivity.this, handler, host, realm);
+            }
             // A crashed page must not take the whole app down: close just that tab.
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 if (fullscreen != null && tab == current) exitFullscreen();
                 if (tabs.contains(tab) && tab.web == view) {
-                    closeTab(tab);
+                    closeTabQuietly(tab);
                     toast("A page stopped working and was closed");
                 }
                 return true;
@@ -845,15 +912,30 @@ public class MainActivity extends Activity {
                 progress.setProgress(percent);
                 progress.setVisibility(percent < 100 ? View.VISIBLE : View.INVISIBLE);
             }
-            // Pop-ups are refused. A real link that asks for a new window opens in this tab.
+            // Pop-ups the page opens by itself are refused. A tapped link that asks for a new window
+            // opens in this tab; a window opened by a tap on a button (Sign in with Google, PayPal)
+            // opens as a new tab and closes itself when the site is done with it.
             @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean gesture, Message result) {
                 WebView.HitTestResult hit = view.getHitTestResult();
                 if (gesture && hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE && hit.getExtra() != null) {
                     view.loadUrl(toUrl(hit.getExtra()));
-                } else {
-                    toast("Pop-up blocked");
+                    return false;
                 }
-                return false;
+                if (!gesture) { toast("Pop-up blocked"); return false; }
+                int before = tabs.size();
+                newTab();
+                if (tabs.size() == before) return false; // tab limit reached
+                Tab child = current;
+                child.opener = tab;
+                child.home = false;
+                if (Reading.isPrivate(view)) Reading.markPrivate(child.web);
+                ((WebView.WebViewTransport) result.obj).setWebView(child.web);
+                result.sendToTarget();
+                show();
+                return true;
+            }
+            @Override public void onCloseWindow(WebView window) {
+                for (Tab t : new ArrayList<>(tabs)) if (t.web == window) { closeTabQuietly(t); break; }
             }
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
             @Override public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback,
@@ -869,7 +951,13 @@ public class MainActivity extends Activity {
             @Override public void onHideCustomView() { exitFullscreen(); }
         });
 
-        web.setDownloadListener((url, agent, disposition, mime, length) -> download(url, agent, disposition, mime));
+        web.setDownloadListener((url, agent, disposition, mime, length) -> {
+            if (url != null && url.startsWith("blob:")) {
+                if (storageReady()) SiteFixes.saveBlob(this, web, url, disposition, mime);
+            } else {
+                download(url, agent, disposition, mime);
+            }
+        });
         web.setOnLongClickListener(v -> onLongPress((WebView) v));
         return web;
     }
