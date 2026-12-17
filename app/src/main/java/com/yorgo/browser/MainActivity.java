@@ -707,7 +707,7 @@ public class MainActivity extends Activity {
         if (link == null && image == null) return;
         final String url = link, src = image;
         String host = Uri.parse(url != null ? url : src).getHost();
-        startSheet(url != null ? host : "Image");
+        startSheet(url != null ? host : "Image", () -> showLinkSheet(url, src));
         int h = dp(56);
         if (url != null) {
             sheet.addView(sheetRow(R.drawable.ic_plus, "Open in new tab", TEXT, () -> openInNewTab(url, false)),
