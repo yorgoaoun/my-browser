@@ -1,0 +1,78 @@
+Performing Streamed Install
+Success
+home: running
+ad block test page: running
+blocked count: 15, 1
+swipe menu away: running
+back buttons: NOT RUNNING
+   pid=3141 top=topResumedActivity=ActivityRecord{7b74fdc u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7} | ResumedActivity: ActivityRecord{7b74fdc u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+   log:
+12-22 22:19:42.406   523   908 I ImeTracker: com.yorgo.browser:9ef1b1c2: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-22 22:19:42.426  3141  3141 I chromium: [INFO:CONSOLE(0)] "Access to fetch at 'https://o336400.ingest.us.sentry.io/api/4506271712477184/envelope/?sentry_key=98eefed2636036c3bdb8377b11ff28fe&sentry_version=7&sentry_client=sentry.javascript.browser%2F7.120.4' from origin 'https://adblock-tester.com' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. If an opaque response serves your needs, set the request's mode to 'no-cors' to fetch the resource with CORS disabled.", source: https://adblock-tester.com/ (0)
+12-22 22:19:45.737  5862  5862 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 22:19:45.740  5862  5862 I AndroidRuntime: Using default boot image
+12-22 22:19:45.740  5862  5862 I AndroidRuntime: Leaving lock profiling enabled
+12-22 22:19:45.800  5862  5862 D nativeloader: InitDefaultPublicLibraries for_preload=1: libandroid.so:libaaudio.so:libamidi.so:libbinder_ndk.so:libc.so:libcamera2ndk.so:libdl.so:libEGL.so:libGLESv1_CM.so:libGLESv2.so:libGLESv3.so:libicu.so:libicui18n.so:libicuuc.so:libjnigraphics.so:liblog.so:libmediandk.so:libm.so:libnativehelper.so:libnativewindow.so:libOpenMAXAL.so:libOpenSLES.so:libRS.so:libstdc++.so:libsync.so:libvulkan.so:libwebviewchromium_plat_support.so:libz.so
+12-22 22:19:45.827  5862  5862 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 22:19:46.905  5862  5862 D AndroidRuntime: Shutting down VM
+12-22 22:19:47.770  3141  3141 I ImeTracker: com.yorgo.browser:62fa140f: onRequestHide at ORIGIN_CLIENT_HIDE_SOFT_INPUT reason HIDE_SOFT_INPUT
+12-22 22:19:47.770   523  2302 I ImeTracker: com.yorgo.browser:62fa140f: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-22 22:19:53.668  3141  3141 I ImeTracker: com.yorgo.browser:2d333433: onRequestHide at ORIGIN_CLIENT_HIDE_SOFT_INPUT reason HIDE_SOFT_INPUT
+12-22 22:19:53.668   523  2262 I ImeTracker: com.yorgo.browser:2d333433: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-22 22:19:54.948   523   573 I AppsFilter: interaction: PackageSetting{34abef4 com.yorgo.browser/10192} -> PackageSetting{10fd006 com.google.android.googlequicksearchbox/10132} BLOCKED
+12-22 22:19:56.764  5935  5935 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 22:19:56.768  5935  5935 I AndroidRuntime: Using default boot image
+12-22 22:19:56.768  5935  5935 I AndroidRuntime: Leaving lock profiling enabled
+12-22 22:19:56.828  5935  5935 D nativeloader: InitDefaultPublicLibraries for_preload=1: libandroid.so:libaaudio.so:libamidi.so:libbinder_ndk.so:libc.so:libcamera2ndk.so:libdl.so:libEGL.so:libGLESv1_CM.so:libGLESv2.so:libGLESv3.so:libicu.so:libicui18n.so:libicuuc.so:libjnigraphics.so:liblog.so:libmediandk.so:libm.so:libnativehelper.so:libnativewindow.so:libOpenMAXAL.so:libOpenSLES.so:libRS.so:libstdc++.so:libsync.so:libvulkan.so:libwebviewchromium_plat_support.so:libz.so
+12-22 22:19:56.855  5935  5935 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 22:19:57.950  5935  5935 D AndroidRuntime: Shutting down VM
+12-22 22:20:02.144  5969  5969 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 22:20:02.148  5969  5969 I AndroidRuntime: Using default boot image
+12-22 22:20:02.148  5969  5969 I AndroidRuntime: Leaving lock profiling enabled
+12-22 22:20:02.208  5969  5969 D nativeloader: InitDefaultPublicLibraries for_preload=1: libandroid.so:libaaudio.so:libamidi.so:libbinder_ndk.so:libc.so:libcamera2ndk.so:libdl.so:libEGL.so:libGLESv1_CM.so:libGLESv2.so:libGLESv3.so:libicu.so:libicui18n.so:libicuuc.so:libjnigraphics.so:liblog.so:libmediandk.so:libm.so:libnativehelper.so:libnativewindow.so:libOpenMAXAL.so:libOpenSLES.so:libRS.so:libstdc++.so:libsync.so:libvulkan.so:libwebviewchromium_plat_support.so:libz.so
+12-22 22:20:02.235  5969  5969 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 22:20:03.306  5969  5969 D AndroidRuntime: Shutting down VM
+12-22 22:20:04.243  5990  5990 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 22:20:04.246  5990  5990 I AndroidRuntime: Using default boot image
+12-22 22:20:04.246  5990  5990 I AndroidRuntime: Leaving lock profiling enabled
+12-22 22:20:04.303  5990  5990 D nativeloader: InitDefaultPublicLibraries for_preload=1: libandroid.so:libaaudio.so:libamidi.so:libbinder_ndk.so:libc.so:libcamera2ndk.so:libdl.so:libEGL.so:libGLESv1_CM.so:libGLESv2.so:libGLESv3.so:libicu.so:libicui18n.so:libicuuc.so:libjnigraphics.so:liblog.so:libmediandk.so:libm.so:libnativehelper.so:libnativewindow.so:libOpenMAXAL.so:libOpenSLES.so:libRS.so:libstdc++.so:libsync.so:libvulkan.so:libwebviewchromium_plat_support.so:libz.so
+12-22 22:20:04.329  5990  5990 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 22:20:05.398  5990  5990 D AndroidRuntime: Shutting down VM
+12-22 22:20:09.590  6021  6021 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 22:20:09.594  6021  6021 I AndroidRuntime: Using default boot image
+12-22 22:20:09.595  6021  6021 I AndroidRuntime: Leaving lock profiling enabled
+12-22 22:20:09.655  6021  6021 D nativeloader: InitDefaultPublicLibraries for_preload=1: libandroid.so:libaaudio.so:libamidi.so:libbinder_ndk.so:libc.so:libcamera2ndk.so:libdl.so:libEGL.so:libGLESv1_CM.so:libGLESv2.so:libGLESv3.so:libicu.so:libicui18n.so:libicuuc.so:libjnigraphics.so:liblog.so:libmediandk.so:libm.so:libnativehelper.so:libnativewindow.so:libOpenMAXAL.so:libOpenSLES.so:libRS.so:libstdc++.so:libsync.so:libvulkan.so:libwebviewchromium_plat_support.so:libz.so
+12-22 22:20:09.682  6021  6021 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 22:20:10.751  6021  6021 D AndroidRuntime: Shutting down VM
+12-22 22:20:13.979   523  1972 W NotificationService: Toast already killed. pkg=com.yorgo.browser token=android.os.BinderProxy@41f27ef
+12-22 22:20:14.866   523   622 I input_interaction: Interaction with: 37f72e7 com.yorgo.browser/com.yorgo.browser.MainActivity (server), PointerEventDispatcher0 (server), 
+12-22 22:20:14.870   523  2308 I wm_finish_activity: [0,134746277,8,com.yorgo.browser/.MainActivity,app-request]
+12-22 22:20:14.872   523  2308 I wm_pause_activity: [0,134746277,com.yorgo.browser/.MainActivity,userLeaving=false,finish]
+12-22 22:20:14.872   837   871 V WindowManagerShell: Transition requested: android.os.BinderProxy@87ec019 TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=false baseIntent=Intent { flg=0x10000000 cmp=com.yorgo.browser/.MainActivity } baseActivity=null topActivity=null origActivity=null realActivity=ComponentInfo{com.yorgo.browser/com.yorgo.browser.MainActivity} numActivities=0 lastActiveTime=42179 supportsMultiWindow=true resizeMode=2 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@8d598de} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-22 22:20:14.874  3141  3141 I wm_on_top_resumed_lost_called: [134746277,com.yorgo.browser.MainActivity,topStateChangedWhenResumed]
+12-22 22:20:14.875  3141  3141 I wm_on_paused_called: [134746277,com.yorgo.browser.MainActivity,performPause,0]
+12-22 22:20:14.875   523  2308 I wm_add_to_stopping: [0,134746277,com.yorgo.browser/.MainActivity,completeFinishing]
+12-22 22:20:14.901   523   622 I input_focus: [Focus leaving 37f72e7 com.yorgo.browser/com.yorgo.browser.MainActivity (server),reason=Waiting for window because NO_WINDOW]
+12-22 22:20:15.942   523   540 V WindowManager: Sent Transition #8 createdAt=12-22 22:20:14.871 via request=TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=false baseIntent=Intent { flg=0x10000000 cmp=com.yorgo.browser/.MainActivity } baseActivity=null topActivity=null origActivity=null realActivity=ComponentInfo{com.yorgo.browser/com.yorgo.browser.MainActivity} numActivities=0 lastActiveTime=42179 supportsMultiWindow=true resizeMode=2 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{ce65f8e Task{51f8c7a #8 type=standard A=10192:com.yorgo.browser}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-22 22:20:15.948   523   540 V WindowManager:     info={id=8 t=CLOSE f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{RemoteToken{7b0b3bc Task{d33a85 #1 type=home}}} m=TO_FRONT f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0xd5f05c2 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{RemoteToken{ce65f8e Task{51f8c7a #8 type=standard A=10192:com.yorgo.browser}}} m=CLOSE f=NONE leash=Surface(name=Task=8)/@0x86c35f4 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{null m=TO_FRONT f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{99ea799 token=android.os.Binder@77a38e0})/@0x3cf505e sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+12-22 22:20:16.073   523   543 I wm_destroy_activity: [0,134746277,8,com.yorgo.browser/.MainActivity,finish-imm:idle]
+12-22 22:20:16.489  3141  3141 I wm_on_stop_called: [134746277,com.yorgo.browser.MainActivity,LIFECYCLER_STOP_ACTIVITY,0]
+12-22 22:20:16.518  3141  3141 I wm_on_destroy_called: [134746277,com.yorgo.browser.MainActivity,performDestroy,29]
+12-22 22:20:16.524   523  1700 D CoreBackPreview: Window{37f72e7 u0 com.yorgo.browser/com.yorgo.browser.MainActivity}: Setting back callback null
+12-22 22:20:16.532   523  1700 W InputManager-JNI: Input channel object '37f72e7 com.yorgo.browser/com.yorgo.browser.MainActivity (client)' was disposed without first being removed with the input manager!
+12-22 22:20:16.536   523  2308 I wm_task_removed: [8,8,0,removeChild, last child = ActivityRecord{80810a5 u0 com.yorgo.browser/.MainActivity t-1 f}} in Task{51f8c7a #8 type=standard A=10192:com.yorgo.browser}]
+12-22 22:20:16.609   523  1700 I ActivityManager: Killing 3297:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a192i0 (adj 0): isolated not needed
+12-22 22:20:16.609   523  1700 I am_kill : [0,3297,com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0,0,isolated not needed]
+12-22 22:20:16.909     0     0 I binder  : undelivered transaction 572094, process died.
+12-22 22:20:16.915     0     0 I binder  : undelivered transaction 572095, process died.
+12-22 22:20:16.657   523  2308 I am_proc_died: [0,3297,com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0,0,10]
+12-22 22:20:16.925     0     0 I binder  : undelivered transaction 572091, process died.
+swipe tab closed: running
+private tab: running
+suggestions: running
+small window home: running
+small window tap: running
+video page: running
+mini player: running
+back from mini: running
+app crashes: none
