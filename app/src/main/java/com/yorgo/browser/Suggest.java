@@ -174,7 +174,7 @@ final class Suggest {
         ArrayList<String[]> starts = new ArrayList<>(), contains = new ArrayList<>();
         HashSet<String> seen = new HashSet<>();
         for (String[] p : host.places()) {
-            if (p == null || p.length < 2 || TextUtils.isEmpty(p[1]) || !seen.add(p[1])) continue;
+            if (p == null || p.length < 2 || TextUtils.isEmpty(p[1]) || !seen.add(p[1].toLowerCase(Locale.ROOT).replaceFirst("^https?://(www\\.)?", "").replaceAll("/+$", ""))) continue;
             Uri u = Uri.parse(p[1]);
             String h = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
             String bare = h.startsWith("www.") ? h.substring(4) : h.startsWith("m.") ? h.substring(2) : h;

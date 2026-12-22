@@ -247,6 +247,7 @@ public class MainActivity extends Activity {
 
     private void applyTheme(boolean priv) {
         root.setBackgroundColor(priv ? P_BG : BG);
+        homeView.setBackgroundColor(priv ? P_BG : BG);
         progress.setProgressTintList(ColorStateList.valueOf(priv ? P_ACCENT : MINT));
         if (pillView != null) pillView.setBackground(round(priv ? P_FIELD : FIELD, 26));
         if (protectLabel != null) protectLabel.setText(priv ? "Private tab \u00B7 nothing is saved" : "Protection on");
@@ -629,7 +630,6 @@ public class MainActivity extends Activity {
         progress.setVisibility(inPip ? View.GONE : View.INVISIBLE);
         pillView.setVisibility(bars);
         barView.setVisibility(bars);
-        pullRefresh.container().setEnabled(!inPip);
         if (current != null && !current.home) current.web.evaluateJavascript(inPip ? FOCUS_VIDEO : UNFOCUS_VIDEO, null);
         if (!inPip) applyCompact();
     }
