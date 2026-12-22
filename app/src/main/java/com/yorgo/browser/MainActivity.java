@@ -187,6 +187,7 @@ public class MainActivity extends Activity {
         video = new Video(this, () -> current == null || current.home ? null : current.web);
         privacy = new Privacy(this, root);
         setContentView(root);
+        applyCompact();
         newTab();
         if (privacy.wipeOn()) Privacy.wipe(this, allWebViews()); // also covers an app swiped away from recents
         else restoreTabs();
@@ -595,13 +596,20 @@ public class MainActivity extends Activity {
         enterPip();
     }
 
+    // Makes the page's video fill the small window, so the phone doesn't have to draw the whole page at tiny size.
     private static final String FOCUS_VIDEO = "(function(){var v=document.querySelector('video');if(!v)return;"
-            + "v.scrollIntoView({block:'center'});if(v.requestFullscreen)v.requestFullscreen().catch(function(){});})()";
+            + "if(!document.getElementById('mb-pip-css')){var s=document.createElement('style');s.id='mb-pip-css';"
+            + "s.textContent='video.mb-pip{position:fixed!important;top:0!important;left:0!important;width:100vw!important;"
+            + "height:100vh!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important}"
+            + "html,body{overflow:hidden!important}';document.head.appendChild(s);}v.classList.add('mb-pip');})()";
+    private static final String UNFOCUS_VIDEO = "(function(){var v=document.querySelector('video.mb-pip');if(v)v.classList.remove('mb-pip');"
+            + "var s=document.getElementById('mb-pip-css');if(s)s.remove();})()";
 
     private void enterPip() {
         try {
             android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
                     .setAspectRatio(new android.util.Rational(16, 9));
+            if (android.os.Build.VERSION.SDK_INT >= 31) b.setSeamlessResizeEnabled(false); // smoother when the window shrinks
             enterPictureInPictureMode(b.build());
         } catch (IllegalStateException | IllegalArgumentException e) {
             toast("The mini player couldn't start");
@@ -621,6 +629,27 @@ public class MainActivity extends Activity {
         progress.setVisibility(inPip ? View.GONE : View.INVISIBLE);
         pillView.setVisibility(bars);
         barView.setVisibility(bars);
+        pullRefresh.container().setEnabled(!inPip);
+        if (current != null && !current.home) current.web.evaluateJavascript(inPip ? FOCUS_VIDEO : UNFOCUS_VIDEO, null);
+        if (!inPip) applyCompact();
+    }
+
+    /** In a small or split-screen window the bars shrink, so the page keeps most of the space. */
+    private void applyCompact() {
+        if (pillView == null || barView == null) return;
+        boolean small = getResources().getConfiguration().screenHeightDp < 520;
+        LinearLayout.LayoutParams pp = (LinearLayout.LayoutParams) pillView.getLayoutParams();
+        pp.height = dp(small ? 40 : 52);
+        pp.setMargins(dp(small ? 8 : 16), dp(small ? 4 : 8), dp(small ? 8 : 16), 0);
+        pillView.setLayoutParams(pp);
+        LinearLayout.LayoutParams bp = (LinearLayout.LayoutParams) barView.getLayoutParams();
+        bp.height = dp(small ? 44 : 56);
+        barView.setLayoutParams(bp);
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        applyCompact();
     }
 
     /** Closing the mini player with its X stops the video too. */
